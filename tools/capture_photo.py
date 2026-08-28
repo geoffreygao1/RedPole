@@ -59,13 +59,14 @@ def capture_one(ser):
         raw = ser.readline()
         if not raw:
             continue
+        deadline = time.monotonic() + CAPTURE_TIMEOUT_SEC
         line = raw.decode("ascii", errors="ignore").strip()
 
         if line == START_MARKER:
             collecting = True
             lines = []
             continue
-        if line == END_MARKER:
+        if line == END_MARKER and collecting:
             return decode_image_block(lines)
         if collecting and line:
             lines.append(line)

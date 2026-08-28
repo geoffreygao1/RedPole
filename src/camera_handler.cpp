@@ -74,7 +74,7 @@ void sendPhotoBase64() {
 
 
 void initCamera() {
-    camera_config_t config;
+    camera_config_t config = {};
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer   = LEDC_TIMER_0;
     config.pin_d0 = 15; config.pin_d1 = 17; config.pin_d2 = 18; config.pin_d3 = 16;
@@ -92,6 +92,8 @@ void initCamera() {
     config.frame_size = FRAMESIZE_VGA;
     config.jpeg_quality = 12;
     config.fb_count = 1;
+    config.fb_location = CAMERA_FB_IN_PSRAM;   // -DBOARD_HAS_PSRAM is set in platformio.ini
+    config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
     if (esp_camera_init(&config) != ESP_OK) {
         Serial.println("Camera init failed!");
