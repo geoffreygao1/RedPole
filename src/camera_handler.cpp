@@ -89,7 +89,7 @@ void initCamera() {
     config.pin_reset = -1;
     config.xclk_freq_hz = 20000000;
     config.pixel_format = PIXFORMAT_JPEG;
-    config.frame_size = FRAMESIZE_UXGA;
+    config.frame_size = FRAMESIZE_VGA;
     config.jpeg_quality = 12;
     config.fb_count = 1;
 
@@ -98,23 +98,8 @@ void initCamera() {
         return;
     }
 
-    // Set camera sensor settings
+    // Keep only the physical-orientation correction; leave exposure,
+    // gain, and white balance on their auto driver defaults.
     sensor_t* s = esp_camera_sensor_get();
-    s->set_exposure_ctrl(s, 0);
-    s->set_aec2(s, 0);
-    s->set_ae_level(s, -2);
-    s->set_aec_value(s, 50);
-    s->set_gain_ctrl(s, 0);
-    s->set_agc_gain(s, 5);
-    s->set_brightness(s, -2);
-    s->set_contrast(s, 0);
-    s->set_saturation(s, 2);
-    s->set_whitebal(s, 0);
-    s->set_awb_gain(s, 0);
-    s->set_bpc(s, 1);
-    s->set_wpc(s, 1);
-    s->set_lenc(s, 1);
-    s->set_raw_gma(s, 1);
-    s->set_hmirror(s, 0);
     s->set_vflip(s, 1);
 }
