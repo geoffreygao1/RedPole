@@ -5,10 +5,25 @@ firmware streams back, saves it under captures/, and opens it with
 the OS default image viewer.
 """
 
+import argparse
 import base64
+import datetime
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import serial
+import serial.tools.list_ports
 
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
+
+BAUD_RATE = 115200
+CAPTURE_TIMEOUT_SEC = 10
+CAPTURES_DIR = Path(__file__).parent.parent / "captures"
 
 
 def decode_image_block(lines):
@@ -16,3 +31,97 @@ def decode_image_block(lines):
     END_MARKER) into raw JPEG bytes."""
     b64_text = "".join(lines)
     return base64.b64decode(b64_text)
+
+
+def pick_port():
+    ports = list(serial.tools.list_ports.comports())
+    if not ports:
+        print("No serial ports found.")
+        sys.exit(1)
+    if len(ports) == 1:
+        return ports[0].device
+    print("Available serial ports:")
+    for i, p in enumerate(ports):
+        print(f"  [{i}] {p.device} - {p.description}")
+    choice = input("Select port index: ").strip()
+    return ports[int(choice)].device
+
+
+def capture_one(ser):
+    ser.reset_input_buffer()
+    ser.write(b"c\n")
+
+    deadline = time.monotonic() + CAPTURE_TIMEOUT_SEC
+    lines = []
+    collecting = False
+
+    while time.monotonic() < deadline:
+        raw = ser.readline()
+        if not raw:
+            continue
+        line = raw.decode("ascii", errors="ignore").strip()
+
+        if line == START_MARKER:
+            collecting = True
+            lines = []
+            continue
+        if line == END_MARKER:
+            return decode_image_block(lines)
+        if collecting and line:
+            lines.append(line)
+
+    raise TimeoutError("Timed out waiting for image from device")
+
+
+def save_image(data):
+    CAPTURES_DIR.mkdir(exist_ok=True)
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = CAPTURES_DIR / f"capture_{timestamp}.jpg"
+    path.write_bytes(data)
+    return path
+
+
+def open_image(path):
+    system = platform.system()
+    if system == "Windows":
+        os.startfile(path)
+    elif system == "Darwin":
+        subprocess.run(["open", str(path)], check=False)
+    else:
+        subprocess.run(["xdg-open", str(path)], check=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", help="Serial port, e.g. COM5")
+    args = parser.parse_args()
+
+    port = args.port or pick_port()
+    print(f"Connecting to {port} at {BAUD_RATE} baud...")
+
+    with serial.Serial(port, BAUD_RATE, timeout=1) as ser:
+        time.sleep(2)  # let the board finish resetting after the port opens
+        print("Connected. Press Enter to capture, Ctrl+C to quit.")
+        while True:
+            try:
+                input()
+            except KeyboardInterrupt:
+                print("\nExiting.")
+                break
+
+            try:
+                image_data = capture_one(ser)
+            except TimeoutError as exc:
+                print(f"Error: {exc}")
+                continue
+            except ValueError as exc:
+                print(f"Error decoding image: {exc}")
+                continue
+
+            path = save_image(image_data)
+            print(f"Saved {path}")
+            open_image(path)
+
+
+if __name__ == "__main__":
+    main()
