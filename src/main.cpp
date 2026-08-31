@@ -5,7 +5,8 @@ void setup() {
   Serial.begin(115200);
   while (!Serial);
   delay(1000);
-  initCamera();
+  // Camera is left off until a capture is requested (see loop()) to avoid
+  // continuously running/heating the sensor between shots.
   Serial.println("Ready. Send 'c' to capture.");
 }
 
@@ -15,8 +16,10 @@ void loop() {
     cmd.trim();
     cmd.toLowerCase();
     if (cmd == "c") {
+      initCamera();
       capturePhotoToRAM();
       sendPhotoBase64();
+      deinitCamera();
     }
   }
 }

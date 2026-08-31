@@ -4,6 +4,7 @@
 #include <esp_http_server.h>
 
 void initCamera();
+void deinitCamera();
 void capturePhotoToRAM();
 void sendPhotoBase64();
 // void startCameraServer(httpd_handle_t* serverHandle);

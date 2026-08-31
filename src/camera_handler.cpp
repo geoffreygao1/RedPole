@@ -105,3 +105,10 @@ void initCamera() {
     sensor_t* s = esp_camera_sensor_get();
     s->set_vflip(s, 1);
 }
+
+void deinitCamera() {
+    esp_err_t err = esp_camera_deinit();
+    if (err != ESP_OK) {
+        Serial.printf("Camera deinit failed: 0x%x\n", err);
+    }
+}
