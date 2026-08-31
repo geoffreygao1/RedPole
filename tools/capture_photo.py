@@ -17,11 +17,16 @@ from pathlib import Path
 
 import serial
 import serial.tools.list_ports
-from PIL import Image, ImageStat
+from PIL import Image, ImageDraw, ImageStat
 
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
 ANALYSIS_LINE_PREFIX = "Center RGB:"
+
+# Must match ANALYSIS_ROI_RADIUS_FRACTION in src/camera_handler.h -- this is
+# only used to draw a visual reference over the debug image, so a mismatch
+# won't break analysis, just make the overlay circle the wrong size.
+ANALYSIS_ROI_RADIUS_FRACTION = 0.25
 
 # Serial command byte for each --mode.
 MODE_COMMANDS = {
@@ -128,6 +133,27 @@ def report_channel_stats(path):
         print(f"  WARNING: {warning}")
 
 
+def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
+    """Save a copy of the image with the on-device analysis' circular
+    sampling region drawn on top, so it's obvious which pixels the
+    'Center RGB' average was actually computed from."""
+    image = Image.open(path).convert("RGB")
+    draw = ImageDraw.Draw(image)
+
+    cx, cy = image.width // 2, image.height // 2
+    radius = int(min(image.width, image.height) * radius_fraction)
+
+    draw.ellipse(
+        (cx - radius, cy - radius, cx + radius, cy + radius),
+        outline=(0, 255, 255),
+        width=3,
+    )
+
+    overlay_path = path.with_stem(path.stem + "_roi")
+    image.save(overlay_path)
+    return overlay_path
+
+
 def open_image(path):
     system = platform.system()
     if system == "Windows":
@@ -176,12 +202,18 @@ def main():
             path = save_image(image_data)
             print(f"Saved {path}")
             report_channel_stats(path)
-            if args.mode == "analyze":
-                if analysis_line:
-                    print(f"  On-device analysis: {analysis_line}")
-                else:
-                    print("  WARNING: no on-device analysis result received")
-            open_image(path)
+
+            if args.mode != "analyze":
+                open_image(path)
+                continue
+
+            if analysis_line:
+                print(f"  On-device analysis: {analysis_line}")
+            else:
+                print("  WARNING: no on-device analysis result received")
+            overlay_path = save_roi_overlay(path)
+            print(f"  ROI overlay: {overlay_path}")
+            open_image(overlay_path)
 
 
 if __name__ == "__main__":
