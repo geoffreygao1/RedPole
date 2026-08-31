@@ -28,7 +28,7 @@ ANALYSIS_LINE_PREFIX = "Center RGB:"
 # makes the debug JPEG look quite dim. This brightens the *displayed* copy
 # only; report_channel_stats() always reads the original, unmodified file,
 # so this has no effect on the reported values or the real on-device gain.
-VIEW_BRIGHTNESS_FACTOR = 3.0
+VIEW_BRIGHTNESS_FACTOR = 1.8
 
 # Must match ANALYSIS_ROI_RADIUS_FRACTION in src/camera_handler.h -- this is
 # only used to draw a visual reference over the debug image, so a mismatch
