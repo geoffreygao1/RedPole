@@ -110,14 +110,15 @@ void initCamera() {
     // actively normalize away the brightness/color differences we're trying
     // to measure, so everything below is pinned instead of left on auto.
     //
-    // These starting values are a first guess, not a calibrated setpoint --
-    // check tools/capture_photo.py's per-channel min/mean/max output after a
-    // capture and adjust set_aec_value/set_agc_gain if any channel is
-    // clipping (max near 255) or too dark (max/mean near 0).
+    // Tuned against a real finger + illumination source (see
+    // tools/capture_photo.py's per-channel min/mean/max output). Clipping at
+    // 255 happens in a bright ring near the aperture edge -- light bleeding
+    // in from the light pipe, not the diffused-through-tissue signal -- and
+    // is expected/acceptable since only the center of the frame is used.
     s->set_exposure_ctrl(s, 0);   // disable AEC
-    s->set_aec_value(s, 900);     // fixed exposure (0..sensor max, tune by testing)
+    s->set_aec_value(s, 1800);    // fixed exposure (0..sensor max; near the sensor's ceiling already)
     s->set_gain_ctrl(s, 0);       // disable AGC
-    s->set_agc_gain(s, 0);        // fixed gain, 0-64 (start low; close-range LED should be bright)
+    s->set_agc_gain(s, 24);       // fixed gain, 0-64 -- confirmed against real finger+illumination test
     s->set_whitebal(s, 0);        // disable AWB
     s->set_wb_mode(s, 1);         // fixed WB preset (1=Sunny) -- any fixed preset works for repeatability
 }
