@@ -21,6 +21,13 @@ from PIL import Image, ImageStat
 
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
+ANALYSIS_LINE_PREFIX = "Center RGB:"
+
+# Serial command byte for each --mode.
+MODE_COMMANDS = {
+    "capture": b"c",
+    "analyze": b"a",
+}
 
 BAUD_RATE = 115200
 CAPTURE_TIMEOUT_SEC = 10
@@ -52,13 +59,18 @@ def pick_port():
     return ports[int(choice)].device
 
 
-def capture_one(ser):
+def capture_one(ser, command=b"c"):
+    """Send a one-byte command and read back the framed debug image. For the
+    analyze command ('a'), the firmware also prints an on-device color
+    analysis line after the image -- keep reading for it and return it
+    alongside the image. Returns (image_bytes, analysis_line_or_None)."""
     ser.reset_input_buffer()
-    ser.write(b"c\n")
+    ser.write(command + b"\n")
 
     deadline = time.monotonic() + CAPTURE_TIMEOUT_SEC
     lines = []
     collecting = False
+    image_data = None
 
     while time.monotonic() < deadline:
         raw = ser.readline()
@@ -72,10 +84,19 @@ def capture_one(ser):
             lines = []
             continue
         if line == END_MARKER and collecting:
-            return decode_image_block(lines)
+            collecting = False
+            image_data = decode_image_block(lines)
+            if command != b"a":
+                return image_data, None
+            continue
         if collecting and line:
             lines.append(line)
+            continue
+        if image_data is not None and line.startswith(ANALYSIS_LINE_PREFIX):
+            return image_data, line
 
+    if image_data is not None:
+        return image_data, None  # got the image but the analysis line never arrived
     raise TimeoutError("Timed out waiting for image from device")
 
 
@@ -120,7 +141,15 @@ def open_image(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="Serial port, e.g. COM5")
+    parser.add_argument(
+        "--mode",
+        choices=sorted(MODE_COMMANDS),
+        default="capture",
+        help="'capture' (default): debug image only. "
+             "'analyze': debug image plus the on-device center-color analysis.",
+    )
     args = parser.parse_args()
+    command = MODE_COMMANDS[args.mode]
 
     port = args.port or pick_port()
     print(f"Connecting to {port} at {BAUD_RATE} baud...")
@@ -136,7 +165,7 @@ def main():
                 break
 
             try:
-                image_data = capture_one(ser)
+                image_data, analysis_line = capture_one(ser, command)
             except TimeoutError as exc:
                 print(f"Error: {exc}")
                 continue
@@ -147,6 +176,11 @@ def main():
             path = save_image(image_data)
             print(f"Saved {path}")
             report_channel_stats(path)
+            if args.mode == "analyze":
+                if analysis_line:
+                    print(f"  On-device analysis: {analysis_line}")
+                else:
+                    print("  WARNING: no on-device analysis result received")
             open_image(path)
 
 
