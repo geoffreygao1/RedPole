@@ -100,10 +100,26 @@ void initCamera() {
         return;
     }
 
-    // Keep only the physical-orientation correction; leave exposure,
-    // gain, and white balance on their auto driver defaults.
     sensor_t* s = esp_camera_sensor_get();
     s->set_vflip(s, 1);
+
+    // Fixed exposure/gain/white-balance for repeatable captures. This is a
+    // close-range (<5mm) reflectance measurement rig: what matters is that
+    // the same physical light always produces the same reading, not that
+    // the color matches an absolute reference. Auto exposure/gain/AWB would
+    // actively normalize away the brightness/color differences we're trying
+    // to measure, so everything below is pinned instead of left on auto.
+    //
+    // These starting values are a first guess, not a calibrated setpoint --
+    // check tools/capture_photo.py's per-channel min/mean/max output after a
+    // capture and adjust set_aec_value/set_agc_gain if any channel is
+    // clipping (max near 255) or too dark (max/mean near 0).
+    s->set_exposure_ctrl(s, 0);   // disable AEC
+    s->set_aec_value(s, 900);     // fixed exposure (0..sensor max, tune by testing)
+    s->set_gain_ctrl(s, 0);       // disable AGC
+    s->set_agc_gain(s, 0);        // fixed gain, 0-64 (start low; close-range LED should be bright)
+    s->set_whitebal(s, 0);        // disable AWB
+    s->set_wb_mode(s, 1);         // fixed WB preset (1=Sunny) -- any fixed preset works for repeatability
 }
 
 void deinitCamera() {

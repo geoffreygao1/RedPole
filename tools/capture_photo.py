@@ -17,6 +17,7 @@ from pathlib import Path
 
 import serial
 import serial.tools.list_ports
+from PIL import Image, ImageStat
 
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
@@ -24,6 +25,10 @@ END_MARKER = "===IMAGE_END==="
 BAUD_RATE = 115200
 CAPTURE_TIMEOUT_SEC = 10
 CAPTURES_DIR = Path(__file__).parent.parent / "captures"
+
+# Warn if a channel is this close to the sensor's 0-255 range limits --
+# clipping there means real signal (brightness/color changes) is being lost.
+CLIP_WARN_MARGIN = 5
 
 
 def decode_image_block(lines):
@@ -82,6 +87,26 @@ def save_image(data):
     return path
 
 
+def report_channel_stats(path):
+    """Print per-channel (R/G/B) min/mean/max for a captured image, and warn
+    if any channel is clipping (saturated near 0 or 255) -- a clipped
+    channel can't show the brightness/color signal this rig is meant to
+    measure, regardless of what's actually happening physically."""
+    image = Image.open(path).convert("RGB")
+    stat = ImageStat.Stat(image)
+
+    warnings = []
+    for name, (lo, hi), mean in zip("RGB", stat.extrema, stat.mean):
+        print(f"  {name}: min={lo:3d}  mean={mean:6.1f}  max={hi:3d}")
+        if hi >= 255 - CLIP_WARN_MARGIN:
+            warnings.append(f"{name} channel near max (clipping risk)")
+        if lo <= CLIP_WARN_MARGIN:
+            warnings.append(f"{name} channel near 0 (crushed blacks)")
+
+    for warning in warnings:
+        print(f"  WARNING: {warning}")
+
+
 def open_image(path):
     system = platform.system()
     if system == "Windows":
@@ -121,6 +146,7 @@ def main():
 
             path = save_image(image_data)
             print(f"Saved {path}")
+            report_channel_stats(path)
             open_image(path)
 
 
