@@ -4,12 +4,11 @@
 #include <esp_http_server.h>
 
 // Radius of the circular sampling region used by captureAndAnalyzeCenterColor,
-// as a fraction of min(frame width, frame height). At 0.5 the circle just
-// reaches the frame's shorter edge (radius == half the SVGA frame height) --
-// check the --mode analyze ROI overlay after changing this to confirm it
-// still stays clear of the bright aperture-edge ring (light-pipe bleed)
-// identified during exposure tuning.
-#define ANALYSIS_ROI_RADIUS_FRACTION 0.5f
+// as a fraction of min(frame width, frame height). Check the --mode analyze
+// ROI overlay after changing this to confirm it still stays clear of the
+// bright aperture-edge ring (light-pipe bleed) identified during exposure
+// tuning -- at 0.5 the circle reaches the frame's shorter edge exactly.
+#define ANALYSIS_ROI_RADIUS_FRACTION 0.375f
 
 struct RgbAverage {
     float r, g, b;
