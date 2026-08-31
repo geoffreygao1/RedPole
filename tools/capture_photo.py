@@ -26,7 +26,7 @@ ANALYSIS_LINE_PREFIX = "Center RGB:"
 # Must match ANALYSIS_ROI_RADIUS_FRACTION in src/camera_handler.h -- this is
 # only used to draw a visual reference over the debug image, so a mismatch
 # won't break analysis, just make the overlay circle the wrong size.
-ANALYSIS_ROI_RADIUS_FRACTION = 0.25
+ANALYSIS_ROI_RADIUS_FRACTION = 0.5
 
 # Serial command byte for each --mode.
 MODE_COMMANDS = {
