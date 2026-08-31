@@ -73,7 +73,7 @@ void sendPhotoBase64() {
 }
 
 
-void initCamera() {
+static bool initCameraWithFormat(pixformat_t format) {
     camera_config_t config = {};
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer   = LEDC_TIMER_0;
@@ -88,7 +88,11 @@ void initCamera() {
     config.pin_pwdn  = -1;
     config.pin_reset = -1;
     config.xclk_freq_hz = 20000000;
-    config.pixel_format = PIXFORMAT_JPEG;
+    config.pixel_format = format;
+    // Same frame size for both JPEG debug captures and raw-pixel analysis
+    // captures so the exposure/gain values tuned below stay valid for
+    // both -- the sensor's exposure ceiling is frame-timing dependent, so
+    // changing resolution here would mean re-tuning both call sites.
     config.frame_size = FRAMESIZE_SVGA;
     config.jpeg_quality = 12;
     config.fb_count = 1;
@@ -97,7 +101,7 @@ void initCamera() {
 
     if (esp_camera_init(&config) != ESP_OK) {
         Serial.println("Camera init failed!");
-        return;
+        return false;
     }
 
     sensor_t* s = esp_camera_sensor_get();
@@ -121,6 +125,16 @@ void initCamera() {
     s->set_agc_gain(s, 24);       // fixed gain, 0-64 -- confirmed against real finger+illumination test
     s->set_whitebal(s, 0);        // disable AWB
     s->set_wb_mode(s, 1);         // fixed WB preset (1=Sunny) -- any fixed preset works for repeatability
+
+    return true;
+}
+
+void initCamera() {
+    initCameraWithFormat(PIXFORMAT_JPEG);
+}
+
+void initCameraAnalysis() {
+    initCameraWithFormat(PIXFORMAT_RGB565);
 }
 
 void deinitCamera() {
@@ -128,4 +142,79 @@ void deinitCamera() {
     if (err != ESP_OK) {
         Serial.printf("Camera deinit failed: 0x%x\n", err);
     }
+}
+
+// Average R/G/B (each scaled to 8-bit) over a circular region centered on
+// the frame, radiusFraction * min(width, height) in radius. Only supports
+// RGB565 frames -- decoding JPEG on-device isn't needed since the analysis
+// capture path requests RGB565 directly (see initCameraAnalysis()).
+static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
+    RgbAverage result = {0, 0, 0, 0};
+    if (!fb || fb->format != PIXFORMAT_RGB565) {
+        return result;
+    }
+
+    int cx = fb->width / 2;
+    int cy = fb->height / 2;
+    int minDim = (fb->width < fb->height) ? fb->width : fb->height;
+    int radius = (int)(minDim * radiusFraction);
+    int radiusSq = radius * radius;
+
+    uint32_t sumR = 0, sumG = 0, sumB = 0, count = 0;
+    uint16_t* pixels = (uint16_t*)fb->buf;
+
+    for (int y = cy - radius; y <= cy + radius; y++) {
+        if (y < 0 || y >= (int)fb->height) continue;
+        for (int x = cx - radius; x <= cx + radius; x++) {
+            if (x < 0 || x >= (int)fb->width) continue;
+            int dx = x - cx;
+            int dy = y - cy;
+            if (dx * dx + dy * dy > radiusSq) continue;
+
+            // esp32-camera delivers RGB565 pixels byte-swapped relative to
+            // the CPU's native (little-endian) uint16_t layout -- confirmed
+            // by cross-checking against the JPEG debug capture of the same
+            // scene (G channel matched exactly; R/B didn't until swapped).
+            uint16_t raw = pixels[y * fb->width + x];
+            uint16_t pixel = (raw >> 8) | (raw << 8);
+            uint8_t r5 = (pixel >> 11) & 0x1F;
+            uint8_t g6 = (pixel >> 5) & 0x3F;
+            uint8_t b5 = pixel & 0x1F;
+
+            sumR += (r5 << 3) | (r5 >> 2);   // scale 5-bit -> 8-bit
+            sumG += (g6 << 2) | (g6 >> 4);   // scale 6-bit -> 8-bit
+            sumB += (b5 << 3) | (b5 >> 2);   // scale 5-bit -> 8-bit
+            count++;
+        }
+    }
+
+    if (count > 0) {
+        result.r = (float)sumR / count;
+        result.g = (float)sumG / count;
+        result.b = (float)sumB / count;
+        result.sampleCount = count;
+    }
+    return result;
+}
+
+RgbAverage captureAndAnalyzeCenterColor(float radiusFraction) {
+    RgbAverage result = {0, 0, 0, 0};
+
+    // Discard the first frame, same as capturePhotoToRAM(), so the sensor
+    // has settled after a fresh init before the frame actually measured.
+    camera_fb_t* temp = esp_camera_fb_get();
+    if (temp) {
+        esp_camera_fb_return(temp);
+        delay(500);
+    }
+
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (!fb) {
+        Serial.println("Failed to capture analysis frame");
+        return result;
+    }
+
+    result = analyzeCenterColor(fb, radiusFraction);
+    esp_camera_fb_return(fb);
+    return result;
 }
