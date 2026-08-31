@@ -10,6 +10,7 @@ import base64
 import datetime
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -22,6 +23,11 @@ from PIL import Image, ImageDraw, ImageStat
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
 ANALYSIS_LINE_PREFIX = "Center RGB:"
+ANALYSIS_LINE_PATTERN = re.compile(
+    r"R=([\d.]+) \(min=\d+ max=\d+\) "
+    r"G=([\d.]+) \(min=\d+ max=\d+\) "
+    r"B=([\d.]+) \(min=\d+ max=\d+\)"
+)
 
 # Must match ANALYSIS_ROI_RADIUS_FRACTION in src/camera_handler.h -- this is
 # only used to draw a visual reference over the debug image, so a mismatch
@@ -103,6 +109,32 @@ def capture_one(ser, command=b"c"):
     if image_data is not None:
         return image_data, None  # got the image but the analysis line never arrived
     raise TimeoutError("Timed out waiting for image from device")
+
+
+def parse_analysis_line(line):
+    """Extract (r, g, b) mean values from a firmware 'Center RGB: ...' line.
+    Returns None if the line doesn't match the expected format."""
+    match = ANALYSIS_LINE_PATTERN.search(line)
+    if not match:
+        return None
+    return tuple(float(x) for x in match.groups())
+
+
+def normalize_to_red(r, g, b):
+    """Rescale (r, g, b) so r becomes 255, preserving the G:R and B:R
+    ratios -- this is chromaticity normalization: dividing out overall
+    brightness (affected by finger pressure, LED drift, exposure/gain)
+    to leave just the relative color, which is what actually reflects
+    tissue absorption. Discards absolute intensity information entirely --
+    the raw (r, g, b) this is computed from is still reported separately."""
+    if r <= 0:
+        return 0.0, 0.0, 0.0
+    scale = 255.0 / r
+    return 255.0, min(255.0, g * scale), min(255.0, b * scale)
+
+
+def to_hex(r, g, b):
+    return f"#{round(r):02X}{round(g):02X}{round(b):02X}"
 
 
 def save_image(data):
@@ -211,6 +243,10 @@ def main():
 
             if analysis_line:
                 print(f"  On-device analysis: {analysis_line}")
+                rgb = parse_analysis_line(analysis_line)
+                if rgb:
+                    print(f"    raw hex: {to_hex(*rgb)}")
+                    print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
             else:
                 print("  WARNING: no on-device analysis result received")
             overlay_path = save_roi_overlay(path)

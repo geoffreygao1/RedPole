@@ -2,8 +2,10 @@ import base64
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
-from capture_photo import decode_image_block
+from capture_photo import decode_image_block, normalize_to_red, parse_analysis_line, to_hex
 
 
 def test_decode_image_block_roundtrip():
@@ -16,3 +18,42 @@ def test_decode_image_block_roundtrip():
     result = decode_image_block(lines)
 
     assert result == original
+
+
+def test_parse_analysis_line_extracts_means():
+    line = ("Center RGB: R=183.8 (min=165 max=214) G=85.2 (min=69 max=121) "
+            "B=26.2 (min=16 max=41) (n=159033 px)")
+
+    result = parse_analysis_line(line)
+
+    assert result == (183.8, 85.2, 26.2)
+
+
+def test_parse_analysis_line_rejects_unrecognized_text():
+    assert parse_analysis_line("Failed to capture analysis frame") is None
+
+
+def test_normalize_to_red_scales_g_and_b_by_same_factor():
+    # scale = 255/183.8 ~= 1.3875
+    r, g, b = normalize_to_red(183.8, 85.2, 26.2)
+
+    assert r == 255.0
+    assert g == pytest.approx(118.2, abs=0.1)
+    assert b == pytest.approx(36.3, abs=0.1)
+
+
+def test_normalize_to_red_clamps_at_255():
+    # A channel already brighter than r must not be scaled past 255.
+    r, g, b = normalize_to_red(100.0, 200.0, 50.0)
+
+    assert r == 255.0
+    assert g == 255.0  # clamped, not 255/100 * 200 = 510
+    assert b == pytest.approx(127.5, abs=0.1)
+
+
+def test_normalize_to_red_handles_zero_red():
+    assert normalize_to_red(0.0, 50.0, 20.0) == (0.0, 0.0, 0.0)
+
+
+def test_to_hex_formats_and_rounds():
+    assert to_hex(255.0, 118.2, 36.3) == "#FF7624"
