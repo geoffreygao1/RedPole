@@ -94,7 +94,11 @@ static bool initCameraWithFormat(pixformat_t format) {
     // both -- the sensor's exposure ceiling is frame-timing dependent, so
     // changing resolution here would mean re-tuning both call sites.
     config.frame_size = FRAMESIZE_SVGA;
-    config.jpeg_quality = 12;
+    // Lower number = higher quality in this driver's convention (0=best,
+    // 63=worst). 6 reduces the 8x8 DCT block artifacts that show up in
+    // dark/high-gain regions of the debug image; only affects PIXFORMAT_JPEG
+    // captures -- the RGB565 analysis path ignores this entirely.
+    config.jpeg_quality = 6;
     config.fb_count = 1;
     config.fb_location = CAMERA_FB_IN_PSRAM;   // -DBOARD_HAS_PSRAM is set in platformio.ini
     config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
