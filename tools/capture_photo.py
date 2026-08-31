@@ -17,18 +17,11 @@ from pathlib import Path
 
 import serial
 import serial.tools.list_ports
-from PIL import Image, ImageDraw, ImageEnhance, ImageStat
+from PIL import Image, ImageDraw, ImageStat
 
 START_MARKER = "===IMAGE_START==="
 END_MARKER = "===IMAGE_END==="
 ANALYSIS_LINE_PREFIX = "Center RGB:"
-
-# The sensor's gain is intentionally kept low (see camera_handler.cpp) to
-# avoid clipping the raw RGB565 values the actual measurement reads -- that
-# makes the debug JPEG look quite dim. This brightens the *displayed* copy
-# only; report_channel_stats() always reads the original, unmodified file,
-# so this has no effect on the reported values or the real on-device gain.
-VIEW_BRIGHTNESS_FACTOR = 1.8
 
 # Must match ANALYSIS_ROI_RADIUS_FRACTION in src/camera_handler.h -- this is
 # only used to draw a visual reference over the debug image, so a mismatch
@@ -140,24 +133,13 @@ def report_channel_stats(path):
         print(f"  WARNING: {warning}")
 
 
-def save_brightened_copy(path, factor=VIEW_BRIGHTNESS_FACTOR):
-    """Save a display-only brightened copy of the image for easier viewing.
-    Does not touch the original file or affect report_channel_stats."""
-    image = Image.open(path).convert("RGB")
-    image = ImageEnhance.Brightness(image).enhance(factor)
-    bright_path = path.with_stem(path.stem + "_bright")
-    image.save(bright_path)
-    return bright_path
-
-
-def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION,
-                      brightness_factor=VIEW_BRIGHTNESS_FACTOR):
-    """Save a brightened, ROI-annotated copy of the image for viewing: the
+def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
+    """Save a copy of the image, exactly as captured (no brightness
+    alteration -- what you see here is what the numbers reflect), with the
     on-device analysis' circular sampling region drawn on top, so it's
     obvious which pixels the 'Center RGB' average was actually computed
-    from. Brightening is display-only (see VIEW_BRIGHTNESS_FACTOR)."""
+    from."""
     image = Image.open(path).convert("RGB")
-    image = ImageEnhance.Brightness(image).enhance(brightness_factor)
     draw = ImageDraw.Draw(image)
 
     cx, cy = image.width // 2, image.height // 2
@@ -224,9 +206,7 @@ def main():
             report_channel_stats(path)
 
             if args.mode != "analyze":
-                bright_path = save_brightened_copy(path)
-                print(f"  Brightened view: {bright_path}")
-                open_image(bright_path)
+                open_image(path)
                 continue
 
             if analysis_line:
