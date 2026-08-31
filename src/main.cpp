@@ -35,8 +35,13 @@ void loop() {
       // required; here it's reported over serial for validation).
       initCameraAnalysis();
       RgbAverage avg = captureAndAnalyzeCenterColor(ANALYSIS_ROI_RADIUS_FRACTION);
-      Serial.printf("Center RGB: R=%.1f G=%.1f B=%.1f (n=%u px)\n",
-                    avg.r, avg.g, avg.b, avg.sampleCount);
+      Serial.printf(
+          "Center RGB: R=%.1f (min=%u max=%u) G=%.1f (min=%u max=%u) "
+          "B=%.1f (min=%u max=%u) (n=%u px)\n",
+          avg.r, avg.rMin, avg.rMax,
+          avg.g, avg.gMin, avg.gMax,
+          avg.b, avg.bMin, avg.bMax,
+          avg.sampleCount);
       deinitCamera();
     }
   }

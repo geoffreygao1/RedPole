@@ -13,6 +13,11 @@
 struct RgbAverage {
     float r, g, b;
     uint32_t sampleCount;
+    // Per-channel min/max actually seen in the sampled region, straight
+    // from the raw RGB565 pixels -- the JPEG debug image is NOT a reliable
+    // proxy for this (its gamma curve compresses highlights differently),
+    // so clipping must be checked here, not inferred from the JPEG.
+    uint8_t rMin, rMax, gMin, gMax, bMin, bMax;
 };
 
 void initCamera();

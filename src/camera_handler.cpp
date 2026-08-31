@@ -126,7 +126,9 @@ static bool initCameraWithFormat(pixformat_t format) {
     s->set_exposure_ctrl(s, 0);   // disable AEC
     s->set_aec_value(s, 1800);    // fixed exposure (0..sensor max; near the sensor's ceiling already)
     s->set_gain_ctrl(s, 0);       // disable AGC
-    s->set_agc_gain(s, 24);       // fixed gain, 0-64 -- confirmed against real finger+illumination test
+    s->set_agc_gain(s, 4);        // DIAGNOSTIC: gain=8 STILL clipped R at 255 (min=206 max=255) per
+                                  // direct raw min/max reporting -- the JPEG proxy comparison had
+                                  // masked this. Trying lower.
     s->set_whitebal(s, 0);        // disable AWB
     s->set_wb_mode(s, 1);         // fixed WB preset (1=Sunny) -- any fixed preset works for repeatability
 
@@ -153,7 +155,7 @@ void deinitCamera() {
 // RGB565 frames -- decoding JPEG on-device isn't needed since the analysis
 // capture path requests RGB565 directly (see initCameraAnalysis()).
 static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
-    RgbAverage result = {0, 0, 0, 0};
+    RgbAverage result = {0, 0, 0, 0, 255, 0, 255, 0, 255, 0};
     if (!fb || fb->format != PIXFORMAT_RGB565) {
         return result;
     }
@@ -165,6 +167,7 @@ static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
     int radiusSq = radius * radius;
 
     uint32_t sumR = 0, sumG = 0, sumB = 0, count = 0;
+    uint8_t rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
     uint16_t* pixels = (uint16_t*)fb->buf;
 
     for (int y = cy - radius; y <= cy + radius; y++) {
@@ -185,9 +188,17 @@ static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
             uint8_t g6 = (pixel >> 5) & 0x3F;
             uint8_t b5 = pixel & 0x1F;
 
-            sumR += (r5 << 3) | (r5 >> 2);   // scale 5-bit -> 8-bit
-            sumG += (g6 << 2) | (g6 >> 4);   // scale 6-bit -> 8-bit
-            sumB += (b5 << 3) | (b5 >> 2);   // scale 5-bit -> 8-bit
+            uint8_t r8 = (r5 << 3) | (r5 >> 2);   // scale 5-bit -> 8-bit
+            uint8_t g8 = (g6 << 2) | (g6 >> 4);   // scale 6-bit -> 8-bit
+            uint8_t b8 = (b5 << 3) | (b5 >> 2);   // scale 5-bit -> 8-bit
+
+            sumR += r8; sumG += g8; sumB += b8;
+            if (r8 < rMin) rMin = r8;
+            if (r8 > rMax) rMax = r8;
+            if (g8 < gMin) gMin = g8;
+            if (g8 > gMax) gMax = g8;
+            if (b8 < bMin) bMin = b8;
+            if (b8 > bMax) bMax = b8;
             count++;
         }
     }
@@ -197,12 +208,15 @@ static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
         result.g = (float)sumG / count;
         result.b = (float)sumB / count;
         result.sampleCount = count;
+        result.rMin = rMin; result.rMax = rMax;
+        result.gMin = gMin; result.gMax = gMax;
+        result.bMin = bMin; result.bMax = bMax;
     }
     return result;
 }
 
 RgbAverage captureAndAnalyzeCenterColor(float radiusFraction) {
-    RgbAverage result = {0, 0, 0, 0};
+    RgbAverage result = {0, 0, 0, 0, 255, 0, 255, 0, 255, 0};
 
     // Discard the first frame, same as capturePhotoToRAM(), so the sensor
     // has settled after a fresh init before the frame actually measured.
