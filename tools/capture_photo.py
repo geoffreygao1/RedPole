@@ -188,6 +188,70 @@ def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
     return overlay_path
 
 
+def listen_for_events(ser):
+    """Passively watch the serial stream and report each capture event as it
+    arrives, without sending anything -- this is what actually lets you see
+    button-triggered captures, since (unlike 'c'/'a') the button initiates
+    a capture on its own, with nothing here to send a command in response
+    to. Also picks up 'c'/'a' sent from another connection. Runs until
+    interrupted (Ctrl+C)."""
+    print("Listening for capture events (press the button, or send 'c'/'a' "
+          "from another connection). Ctrl+C to stop.")
+    lines = []
+    collecting = False
+    pending_path = None
+
+    while True:
+        raw = ser.readline()
+        if not raw:
+            continue
+        text = raw.decode("ascii", errors="ignore").strip()
+        if not text:
+            continue
+
+        if text == START_MARKER:
+            collecting = True
+            lines = []
+            continue
+        if text == END_MARKER and collecting:
+            collecting = False
+            try:
+                image_data = decode_image_block(lines)
+            except ValueError as exc:
+                print(f"Error decoding image: {exc}")
+                pending_path = None
+                continue
+            pending_path = save_image(image_data)
+            print(f"Saved {pending_path}")
+            report_channel_stats(pending_path)
+            continue
+        if collecting and text:
+            lines.append(text)
+            continue
+
+        if text.startswith(ANALYSIS_LINE_PREFIX):
+            print(f"  On-device analysis: {text}")
+            rgb = parse_analysis_line(text)
+            if rgb:
+                print(f"    raw hex: {to_hex(*rgb)}")
+                print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
+            if pending_path:
+                overlay_path = save_roi_overlay(pending_path)
+                print(f"  ROI overlay: {overlay_path}")
+                open_image(overlay_path)
+            pending_path = None
+            continue
+
+        if text.startswith("Cancelled"):
+            print(f"  {text}")
+            if pending_path:
+                open_image(pending_path)  # got the debug image, but no analysis ran
+            pending_path = None
+            continue
+
+        print(f"  [device] {text}")  # boot messages, deinit warnings, etc.
+
+
 def open_image(path):
     system = platform.system()
     if system == "Windows":
@@ -203,19 +267,30 @@ def main():
     parser.add_argument("--port", help="Serial port, e.g. COM5")
     parser.add_argument(
         "--mode",
-        choices=sorted(MODE_COMMANDS),
+        choices=[*sorted(MODE_COMMANDS), "listen"],
         default="capture",
-        help="'capture' (default): debug image only. "
-             "'analyze': debug image plus the on-device center-color analysis.",
+        help="'capture' (default): send 'c', debug image only. "
+             "'analyze': send 'a', debug image plus the on-device "
+             "center-color analysis. 'listen': send nothing -- passively "
+             "report captures as they arrive, e.g. from the physical "
+             "button, which nothing here triggers.",
     )
     args = parser.parse_args()
-    command = MODE_COMMANDS[args.mode]
 
     port = args.port or pick_port()
     print(f"Connecting to {port} at {BAUD_RATE} baud...")
 
     with serial.Serial(port, BAUD_RATE, timeout=1) as ser:
         time.sleep(2)  # let the board finish resetting after the port opens
+
+        if args.mode == "listen":
+            try:
+                listen_for_events(ser)
+            except KeyboardInterrupt:
+                print("\nExiting.")
+            return
+
+        command = MODE_COMMANDS[args.mode]
         print("Connected. Press Enter to capture, Ctrl+C to quit.")
         while True:
             try:
