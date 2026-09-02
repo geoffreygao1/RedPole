@@ -147,7 +147,7 @@ def to_hex(r, g, b):
 # while holding saturation and value (brightness) fixed -- purely a
 # host-side display preference, never touches the actual sensor reading.
 # Tune this to taste; edit and rerun, no reflash needed.
-HUE_SHIFT_TOWARD_RED = 0.69
+HUE_SHIFT_TOWARD_RED = 0.8
 
 
 def apply_color_bias(r, g, b, shift_fraction=HUE_SHIFT_TOWARD_RED):
@@ -210,18 +210,18 @@ def report_channel_stats(path):
 
 
 def save_roi_overlay(path, rgb=None, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
-    """Save a copy of the image, exactly as captured (no brightness
-    alteration -- what you see here is what the numbers reflect), with the
-    on-device analysis' circular sampling region drawn on top, so it's
-    obvious which pixels the 'Center RGB' average was actually computed
-    from. If rgb (the parsed analysis result) is given, also draws a solid
-    swatch of the color-biased + normalized color in the corner, so you can
-    see that color directly instead of reading hex digits."""
-    image = Image.open(path).convert("RGB")
-    draw = ImageDraw.Draw(image)
+    """Save an image dominated by the color-biased + normalized swatch (the
+    color is the thing to look at), with the actual photo -- the on-device
+    analysis' circular sampling region drawn on it, exactly as captured, no
+    brightness alteration -- shown as a small bordered inset in the corner
+    for reference. If rgb (the parsed analysis result) isn't available,
+    there's no color to show, so this falls back to just the annotated
+    photo at full size."""
+    photo = Image.open(path).convert("RGB")
+    draw = ImageDraw.Draw(photo)
 
-    cx, cy = image.width // 2, image.height // 2
-    radius = int(min(image.width, image.height) * radius_fraction)
+    cx, cy = photo.width // 2, photo.height // 2
+    radius = int(min(photo.width, photo.height) * radius_fraction)
 
     draw.ellipse(
         (cx - radius, cy - radius, cx + radius, cy + radius),
@@ -229,17 +229,26 @@ def save_roi_overlay(path, rgb=None, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTIO
         width=3,
     )
 
-    if rgb:
-        swatch_color = tuple(
-            round(c) for c in normalize_to_red(*apply_color_bias(*rgb))
-        )
-        size = max(40, image.width // 6)
-        margin = 12
-        box = (margin, margin, margin + size, margin + size)
-        draw.rectangle(box, fill=swatch_color, outline=(255, 255, 255), width=3)
-
     overlay_path = path.with_stem(path.stem + "_roi")
-    image.save(overlay_path)
+
+    if not rgb:
+        photo.save(overlay_path)
+        return overlay_path
+
+    swatch_color = tuple(round(c) for c in normalize_to_red(*apply_color_bias(*rgb)))
+    canvas = Image.new("RGB", photo.size, swatch_color)
+
+    inset_size = (photo.width // 4, photo.height // 4)
+    inset = photo.resize(inset_size)
+    margin = 12
+    canvas.paste(inset, (margin, margin))
+    ImageDraw.Draw(canvas).rectangle(
+        (margin - 2, margin - 2, margin + inset_size[0] + 1, margin + inset_size[1] + 1),
+        outline=(255, 255, 255),
+        width=3,
+    )
+
+    canvas.save(overlay_path)
     return overlay_path
 
 
