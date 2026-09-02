@@ -147,7 +147,7 @@ def to_hex(r, g, b):
 # while holding saturation and value (brightness) fixed -- purely a
 # host-side display preference, never touches the actual sensor reading.
 # Tune this to taste; edit and rerun, no reflash needed.
-HUE_SHIFT_TOWARD_RED = 0.5
+HUE_SHIFT_TOWARD_RED = 0.69
 
 
 def apply_color_bias(r, g, b, shift_fraction=HUE_SHIFT_TOWARD_RED):
@@ -209,12 +209,14 @@ def report_channel_stats(path):
         print(f"  WARNING: {warning}")
 
 
-def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
+def save_roi_overlay(path, rgb=None, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
     """Save a copy of the image, exactly as captured (no brightness
     alteration -- what you see here is what the numbers reflect), with the
     on-device analysis' circular sampling region drawn on top, so it's
     obvious which pixels the 'Center RGB' average was actually computed
-    from."""
+    from. If rgb (the parsed analysis result) is given, also draws a solid
+    swatch of the color-biased + normalized color in the corner, so you can
+    see that color directly instead of reading hex digits."""
     image = Image.open(path).convert("RGB")
     draw = ImageDraw.Draw(image)
 
@@ -226,6 +228,15 @@ def save_roi_overlay(path, radius_fraction=ANALYSIS_ROI_RADIUS_FRACTION):
         outline=(0, 255, 255),
         width=3,
     )
+
+    if rgb:
+        swatch_color = tuple(
+            round(c) for c in normalize_to_red(*apply_color_bias(*rgb))
+        )
+        size = max(40, image.width // 6)
+        margin = 12
+        box = (margin, margin, margin + size, margin + size)
+        draw.rectangle(box, fill=swatch_color, outline=(255, 255, 255), width=3)
 
     overlay_path = path.with_stem(path.stem + "_roi")
     image.save(overlay_path)
@@ -285,7 +296,7 @@ def listen_for_events(ser):
             if rgb:
                 print_color_summary(rgb)
             if pending_path:
-                overlay_path = save_roi_overlay(pending_path)
+                overlay_path = save_roi_overlay(pending_path, rgb=rgb)
                 print(f"  ROI overlay: {overlay_path}")
                 open_image(overlay_path)
             pending_path = None
@@ -364,6 +375,7 @@ def main():
                 open_image(path)
                 continue
 
+            rgb = None
             if analysis_line:
                 print(f"  On-device analysis: {analysis_line}")
                 rgb = parse_analysis_line(analysis_line)
@@ -371,7 +383,7 @@ def main():
                     print_color_summary(rgb)
             else:
                 print("  WARNING: no on-device analysis result received")
-            overlay_path = save_roi_overlay(path)
+            overlay_path = save_roi_overlay(path, rgb=rgb)
             print(f"  ROI overlay: {overlay_path}")
             open_image(overlay_path)
 
