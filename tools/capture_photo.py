@@ -229,7 +229,13 @@ def listen_for_events(ser):
             lines.append(text)
             continue
 
-        if text.startswith(ANALYSIS_LINE_PREFIX):
+        if ANALYSIS_LINE_PREFIX in text:
+            # `in`, not startswith: a serial glitch can merge this line onto
+            # the tail of a preceding debug/log line with no clean newline
+            # between them (observed on hardware), so the marker isn't
+            # always at position 0. parse_analysis_line() already searches
+            # for the pattern anywhere in the string, so this check should
+            # accept anything it would accept.
             print(f"  On-device analysis: {text}")
             rgb = parse_analysis_line(text)
             if rgb:
@@ -242,8 +248,7 @@ def listen_for_events(ser):
             pending_path = None
             continue
 
-        if text.startswith("Cancelled"):
-            print(f"  {text}")
+        if "Cancelled" in text:
             if pending_path:
                 open_image(pending_path)  # got the debug image, but no analysis ran
             pending_path = None
