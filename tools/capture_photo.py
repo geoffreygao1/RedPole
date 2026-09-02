@@ -170,6 +170,17 @@ def apply_color_bias(r, g, b, shift_fraction=HUE_SHIFT_TOWARD_RED):
     return r2 * 255.0, g2 * 255.0, b2 * 255.0
 
 
+def print_color_summary(rgb):
+    """Print raw/normalized/color-biased hex for one (r, g, b) analysis
+    result, plus the color-biased value also normalized (R->255) -- shared
+    by both --mode analyze and --mode listen so they can't drift apart."""
+    print(f"    raw hex: {to_hex(*rgb)}")
+    print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
+    biased = apply_color_bias(*rgb)
+    print(f"    color-biased (display only): {to_hex(*biased)}")
+    print(f"    color-biased + normalized: {to_hex(*normalize_to_red(*biased))}")
+
+
 def save_image(data):
     CAPTURES_DIR.mkdir(exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -272,9 +283,7 @@ def listen_for_events(ser):
             print(f"  On-device analysis: {text}")
             rgb = parse_analysis_line(text)
             if rgb:
-                print(f"    raw hex: {to_hex(*rgb)}")
-                print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
-                print(f"    color-biased (display only): {to_hex(*apply_color_bias(*rgb))}")
+                print_color_summary(rgb)
             if pending_path:
                 overlay_path = save_roi_overlay(pending_path)
                 print(f"  ROI overlay: {overlay_path}")
@@ -359,8 +368,7 @@ def main():
                 print(f"  On-device analysis: {analysis_line}")
                 rgb = parse_analysis_line(analysis_line)
                 if rgb:
-                    print(f"    raw hex: {to_hex(*rgb)}")
-                    print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
+                    print_color_summary(rgb)
             else:
                 print("  WARNING: no on-device analysis result received")
             overlay_path = save_roi_overlay(path)
