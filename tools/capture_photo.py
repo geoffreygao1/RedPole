@@ -7,6 +7,7 @@ the OS default image viewer.
 
 import argparse
 import base64
+import colorsys
 import datetime
 import os
 import platform
@@ -137,27 +138,36 @@ def to_hex(r, g, b):
     return f"#{round(r):02X}{round(g):02X}{round(b):02X}"
 
 
-# Straight per-channel scale to bias the *displayed* color more red -- purely
-# a host-side preference layer, computed from the same (r, g, b) the raw/
-# normalized hex are, and never touches the actual sensor/firmware reading.
-# 1.0 = no change. Tune these to taste; edit and rerun, no reflash needed.
-# Boosting R (rather than suppressing G/B) shifts the ratio toward red
-# without darkening the overall color -- dimming two of three channels
-# with R held flat just reads as "darker," not "more red."
-COLOR_BIAS_R = 1.3
-COLOR_BIAS_G = 1.0
-COLOR_BIAS_B = 1.0
+# How far to rotate the hue toward pure red (0.0 = no change, 1.0 = fully
+# red at the same saturation/value). A straight per-channel scale turned out
+# to be the wrong tool: boosting R doesn't help when G is already large in
+# *absolute* terms (orange/yellow is what "R and G both substantial" looks
+# like, regardless of their ratio), and suppressing G/B without boosting R
+# just reads as darker, not more red. A proper HSV hue rotation shifts hue
+# while holding saturation and value (brightness) fixed -- purely a
+# host-side display preference, never touches the actual sensor reading.
+# Tune this to taste; edit and rerun, no reflash needed.
+HUE_SHIFT_TOWARD_RED = 0.5
 
 
-def apply_color_bias(r, g, b, r_scale=COLOR_BIAS_R, g_scale=COLOR_BIAS_G, b_scale=COLOR_BIAS_B):
-    """Straight per-channel multiplicative scale -- a display preference,
-    not a physical correction. Unlike normalize_to_red(), this keeps
-    absolute brightness roughly intact (only R defaults to unscaled)."""
-    return (
-        min(255.0, max(0.0, r * r_scale)),
-        min(255.0, max(0.0, g * g_scale)),
-        min(255.0, max(0.0, b * b_scale)),
-    )
+def apply_color_bias(r, g, b, shift_fraction=HUE_SHIFT_TOWARD_RED):
+    """Rotate (r, g, b)'s hue partway toward pure red (hue=0), preserving
+    saturation and value. shift_fraction=0 leaves it unchanged; 1 makes it
+    fully red at the same brightness/saturation the original had."""
+    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+
+    # Red is hue 0.0 (== 1.0, hue wraps). Move partway toward whichever of
+    # 0.0/1.0 is closer, so a slightly-past-red hue (e.g. magenta side)
+    # doesn't get rotated the long way around through yellow/green first.
+    if h <= 0.5:
+        new_h = h * (1.0 - shift_fraction)
+    else:
+        new_h = h + (1.0 - h) * shift_fraction
+        if new_h >= 1.0:
+            new_h -= 1.0
+
+    r2, g2, b2 = colorsys.hsv_to_rgb(new_h, s, v)
+    return r2 * 255.0, g2 * 255.0, b2 * 255.0
 
 
 def save_image(data):

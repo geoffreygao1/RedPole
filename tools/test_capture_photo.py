@@ -65,17 +65,32 @@ def test_to_hex_formats_and_rounds():
     assert to_hex(255.0, 118.2, 36.3) == "#FF7624"
 
 
-def test_apply_color_bias_scales_each_channel_independently():
-    r, g, b = apply_color_bias(200.0, 100.0, 50.0, r_scale=1.0, g_scale=0.7, b_scale=0.5)
+def test_apply_color_bias_zero_shift_is_a_no_op():
+    r, g, b = apply_color_bias(190.0, 158.0, 32.0, shift_fraction=0.0)
 
-    assert r == 200.0
-    assert g == pytest.approx(70.0)
-    assert b == pytest.approx(25.0)
+    assert r == pytest.approx(190.0, abs=0.5)
+    assert g == pytest.approx(158.0, abs=0.5)
+    assert b == pytest.approx(32.0, abs=0.5)
 
 
-def test_apply_color_bias_clamps_to_valid_range():
-    r, g, b = apply_color_bias(200.0, 100.0, 50.0, r_scale=2.0, g_scale=0.0, b_scale=-1.0)
+def test_apply_color_bias_full_shift_reaches_hue_zero_at_same_value():
+    # shift_fraction=1 moves hue exactly to 0 (pure red hue). HSV only
+    # forces G=B=0 there if saturation is already 1.0; this color isn't
+    # fully saturated, so G and B both collapse to the original minimum
+    # channel (B=32) instead -- that's correct HSV behavior, not a bug.
+    r, g, b = apply_color_bias(190.0, 158.0, 32.0, shift_fraction=1.0)
 
-    assert r == 255.0  # clamped high
-    assert g == 0.0
-    assert b == 0.0  # clamped low (negative scale shouldn't go negative)
+    assert r == pytest.approx(190.0, abs=0.5)  # V (max channel) preserved
+    assert g == pytest.approx(32.0, abs=0.5)
+    assert b == pytest.approx(32.0, abs=0.5)
+    assert g == pytest.approx(b, abs=0.01)  # at hue=0, G and B must be equal
+
+
+def test_apply_color_bias_partial_shift_moves_g_down_without_darkening():
+    # This is the case that broke the old channel-scaling approach: R and G
+    # both large (orange) should become more red -- meaning G drops in
+    # absolute terms -- without R (the brightness ceiling) getting dimmer.
+    r, g, b = apply_color_bias(190.0, 158.0, 32.0, shift_fraction=0.5)
+
+    assert r == pytest.approx(190.0, abs=0.5)  # value preserved, not darkened
+    assert g < 158.0  # green genuinely comes down, not just relatively
