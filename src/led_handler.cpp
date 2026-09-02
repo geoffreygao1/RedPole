@@ -10,6 +10,6 @@ void ledOn() {
     digitalWrite(LED_GATE_PIN, LED_ACTIVE_HIGH ? HIGH : LOW);
 }
 
-void ledOff() {
+void IRAM_ATTR ledOff() {
     digitalWrite(LED_GATE_PIN, LED_ACTIVE_HIGH ? LOW : HIGH);
 }

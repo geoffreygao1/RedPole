@@ -13,7 +13,24 @@ unsigned long cooldownUntil = 0;
 enum CaptureOutcome { CAPTURE_DONE, CAPTURE_CANCELLED };
 
 bool buttonStillHeld() {
-  return triggerButton.isPressed();
+  // A direct, fresh pin read -- not the cached isPressed() -- since this is
+  // called mid-capture where update() isn't running to keep that cache
+  // current. See TriggerButton::isPhysicallyPressed() for why.
+  return triggerButton.isPhysicallyPressed();
+}
+
+// Fires the instant the button releases (RISING edge -- INPUT_PULLUP means
+// released = HIGH), completely independent of whatever the main loop is
+// doing. This is what actually makes "turn the light off on release"
+// immediate: the checkStillActive() checks in runFullCaptureWithIllumination
+// are only polled *between* capture stages, so a release in the middle of a
+// multi-second blocking capture call wouldn't be noticed until that stage
+// finishes on its own. An interrupt is the only way to react during a
+// blocking call -- it preempts everything, including camera library code.
+// It only cuts the LED; it does not (and cannot) abort the in-flight camera
+// call itself, or touch Serial -- both are unsafe/unpredictable from an ISR.
+void IRAM_ATTR onButtonReleaseISR() {
+  ledOff();
 }
 
 void runDebugCaptureWithIllumination() {
@@ -65,6 +82,7 @@ void setup() {
   delay(1000);
   initLed();
   triggerButton.begin();
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
   Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color.");

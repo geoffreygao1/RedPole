@@ -11,6 +11,14 @@ public:
     void update();
     bool isPressed() const;
     bool wasPressed();
+    // Direct, non-debounced read of the pin RIGHT NOW -- deliberately bypasses
+    // the cached debounced state, which only updates inside update() and goes
+    // stale during a long blocking operation (e.g. a capture sequence) that
+    // doesn't call update() again until it returns. Use this, not isPressed(),
+    // for safety-critical "is it still physically held" checks mid-sequence --
+    // erring toward reporting "released" (and cutting power) is the safe
+    // default here, not erring toward "still held."
+    bool isPhysicallyPressed() const;
 
 private:
     int _pin;

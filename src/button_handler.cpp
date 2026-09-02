@@ -44,3 +44,7 @@ bool TriggerButton::wasPressed() {
     }
     return false;
 }
+
+bool TriggerButton::isPhysicallyPressed() const {
+    return digitalRead(_pin) == LOW;
+}
