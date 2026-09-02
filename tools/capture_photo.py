@@ -137,6 +137,29 @@ def to_hex(r, g, b):
     return f"#{round(r):02X}{round(g):02X}{round(b):02X}"
 
 
+# Straight per-channel scale to bias the *displayed* color more red -- purely
+# a host-side preference layer, computed from the same (r, g, b) the raw/
+# normalized hex are, and never touches the actual sensor/firmware reading.
+# 1.0 = no change. Tune these to taste; edit and rerun, no reflash needed.
+# Boosting R (rather than suppressing G/B) shifts the ratio toward red
+# without darkening the overall color -- dimming two of three channels
+# with R held flat just reads as "darker," not "more red."
+COLOR_BIAS_R = 1.3
+COLOR_BIAS_G = 1.0
+COLOR_BIAS_B = 1.0
+
+
+def apply_color_bias(r, g, b, r_scale=COLOR_BIAS_R, g_scale=COLOR_BIAS_G, b_scale=COLOR_BIAS_B):
+    """Straight per-channel multiplicative scale -- a display preference,
+    not a physical correction. Unlike normalize_to_red(), this keeps
+    absolute brightness roughly intact (only R defaults to unscaled)."""
+    return (
+        min(255.0, max(0.0, r * r_scale)),
+        min(255.0, max(0.0, g * g_scale)),
+        min(255.0, max(0.0, b * b_scale)),
+    )
+
+
 def save_image(data):
     CAPTURES_DIR.mkdir(exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -241,6 +264,7 @@ def listen_for_events(ser):
             if rgb:
                 print(f"    raw hex: {to_hex(*rgb)}")
                 print(f"    normalized (R->255): {to_hex(*normalize_to_red(*rgb))}")
+                print(f"    color-biased (display only): {to_hex(*apply_color_bias(*rgb))}")
             if pending_path:
                 overlay_path = save_roi_overlay(pending_path)
                 print(f"  ROI overlay: {overlay_path}")

@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from capture_photo import decode_image_block, normalize_to_red, parse_analysis_line, to_hex
+from capture_photo import (
+    apply_color_bias,
+    decode_image_block,
+    normalize_to_red,
+    parse_analysis_line,
+    to_hex,
+)
 
 
 def test_decode_image_block_roundtrip():
@@ -57,3 +63,19 @@ def test_normalize_to_red_handles_zero_red():
 
 def test_to_hex_formats_and_rounds():
     assert to_hex(255.0, 118.2, 36.3) == "#FF7624"
+
+
+def test_apply_color_bias_scales_each_channel_independently():
+    r, g, b = apply_color_bias(200.0, 100.0, 50.0, r_scale=1.0, g_scale=0.7, b_scale=0.5)
+
+    assert r == 200.0
+    assert g == pytest.approx(70.0)
+    assert b == pytest.approx(25.0)
+
+
+def test_apply_color_bias_clamps_to_valid_range():
+    r, g, b = apply_color_bias(200.0, 100.0, 50.0, r_scale=2.0, g_scale=0.0, b_scale=-1.0)
+
+    assert r == 255.0  # clamped high
+    assert g == 0.0
+    assert b == 0.0  # clamped low (negative scale shouldn't go negative)
