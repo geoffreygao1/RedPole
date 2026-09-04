@@ -124,13 +124,15 @@ static bool initCameraWithFormat(pixformat_t format) {
     // in from the light pipe, not the diffused-through-tissue signal -- and
     // is expected/acceptable since only the center of the frame is used.
     s->set_exposure_ctrl(s, 0);   // disable AEC
-    s->set_aec_value(s, 1800);    // fixed exposure (0..sensor max; near the sensor's ceiling already)
+    s->set_aec_value(s, 300);     // fixed exposure -- settled after the camera replacement; sits
+                                  // a bit below the ~500+ clamp ceiling (which plateaus around
+                                  // R~171-177) to leave headroom while still reading bright enough.
     s->set_gain_ctrl(s, 0);       // disable AGC
-    s->set_agc_gain(s, 4);        // DIAGNOSTIC: gain=8 STILL clipped R at 255 (min=206 max=255) per
-                                  // direct raw min/max reporting -- the JPEG proxy comparison had
-                                  // masked this. Trying lower.
+    s->set_agc_gain(s, 0);        // minimum gain -- confirmed clipping-free with updated hardware
     s->set_whitebal(s, 0);        // disable AWB
-    s->set_wb_mode(s, 1);         // fixed WB preset (1=Sunny) -- any fixed preset works for repeatability
+    s->set_wb_mode(s, 2);         // fixed WB preset (2=Cloudy) -- has the highest R/G gain ratio of
+                                  // the 4 fixed presets (1.554 vs 1.446), biasing more toward red
+                                  // relative to green (Sunny read too orange).
 
     return true;
 }
