@@ -5,6 +5,7 @@
 #include "ble_handler.h"
 
 #define BLE_SCAN_DURATION_SEC 10
+#define HUE_BULB_ADDRESS "eb:81:c5:e7:76:0a"  // "Hue color lamp", found via 'b' scan
 
 #define BUTTON_PIN 1        // D0
 #define BUTTON_DEBOUNCE_MS 30
@@ -89,7 +90,8 @@ void setup() {
   initBle();
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
-  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color, 'b' to BLE scan.");
+  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color, "
+                  "'b' to BLE scan, 'd' to discover the Hue bulb's services.");
 }
 
 void loop() {
@@ -103,6 +105,8 @@ void loop() {
       runFullCaptureWithIllumination(nullptr);
     } else if (cmd == "b") {
       scanForBleDevices(BLE_SCAN_DURATION_SEC);
+    } else if (cmd == "d") {
+      connectAndDiscoverServices(HUE_BULB_ADDRESS);
     }
   }
 
