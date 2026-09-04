@@ -77,7 +77,18 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
       avg.sampleCount);
   deinitCamera();
 
+  // Illumination off first -- the button-release ISR already guarantees
+  // this happens immediately on release, but the debug/analyze paths
+  // (serial 'a', or a completed button press) reach here on their own, and
+  // sending the color to the bulb over BLE takes a second or more. That
+  // delay must never hold the illumination LED on.
   ledOff();
+
+  uint8_t bulbR = (uint8_t)constrain(avg.r + 0.5f, 0.0f, 255.0f);
+  uint8_t bulbG = (uint8_t)constrain(avg.g + 0.5f, 0.0f, 255.0f);
+  uint8_t bulbB = (uint8_t)constrain(avg.b + 0.5f, 0.0f, 255.0f);
+  setHueBulbColor(HUE_BULB_ADDRESS, bulbR, bulbG, bulbB);
+
   return CAPTURE_DONE;
 }
 
@@ -91,7 +102,8 @@ void setup() {
   initBle();
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
-  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color, "
+  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color "
+                  "(also pushes the measured color to the Hue bulb), "
                   "'b' to BLE scan, 'd' to discover the Hue bulb's services, "
                   "'h' to set the Hue bulb to red.");
 }
