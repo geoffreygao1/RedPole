@@ -2,6 +2,9 @@
 #include "camera_handler.h"
 #include "button_handler.h"
 #include "led_handler.h"
+#include "ble_handler.h"
+
+#define BLE_SCAN_DURATION_SEC 10
 
 #define BUTTON_PIN 1        // D0
 #define BUTTON_DEBOUNCE_MS 30
@@ -83,9 +86,10 @@ void setup() {
   initLed();
   triggerButton.begin();
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
+  initBle();
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
-  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color.");
+  Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color, 'b' to BLE scan.");
 }
 
 void loop() {
@@ -97,6 +101,8 @@ void loop() {
       runDebugCaptureWithIllumination();
     } else if (cmd == "a") {
       runFullCaptureWithIllumination(nullptr);
+    } else if (cmd == "b") {
+      scanForBleDevices(BLE_SCAN_DURATION_SEC);
     }
   }
 
