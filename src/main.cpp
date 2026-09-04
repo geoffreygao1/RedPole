@@ -5,7 +5,8 @@
 #include "ble_handler.h"
 
 #define BLE_SCAN_DURATION_SEC 10
-#define HUE_BULB_ADDRESS "eb:81:c5:e7:76:0a"  // "Hue color lamp", found via 'b' scan
+#define HUE_BULB_ADDRESS "d9:29:91:4d:12:89"  // "Hue color lamp" -- address changed after
+                                              // factory reset (BLE random address), re-scanned
 
 #define BUTTON_PIN 1        // D0
 #define BUTTON_DEBOUNCE_MS 30
@@ -91,7 +92,8 @@ void setup() {
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
   Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color, "
-                  "'b' to BLE scan, 'd' to discover the Hue bulb's services.");
+                  "'b' to BLE scan, 'd' to discover the Hue bulb's services, "
+                  "'h' to set the Hue bulb to red.");
 }
 
 void loop() {
@@ -107,6 +109,14 @@ void loop() {
       scanForBleDevices(BLE_SCAN_DURATION_SEC);
     } else if (cmd == "d") {
       connectAndDiscoverServices(HUE_BULB_ADDRESS);
+    } else if (cmd == "h") {
+      setHueBulbColor(HUE_BULB_ADDRESS, 255, 0, 0);  // pure red -- easy to eyeball
+    } else if (cmd == "o") {
+      setHueBulbPower(HUE_BULB_ADDRESS, false);
+    } else if (cmd == "l") {
+      setHueBulbBrightness(HUE_BULB_ADDRESS, 0x05);  // ~2%, forum-documented value
+    } else if (cmd == "f") {
+      setHueBulbBrightness(HUE_BULB_ADDRESS, 0xfe);  // 100%, forum-documented value
     }
   }
 

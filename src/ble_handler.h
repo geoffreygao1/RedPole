@@ -21,4 +21,28 @@ void scanForBleDevices(uint32_t durationSec);
 // published this API, so it has to be found empirically per device.
 void connectAndDiscoverServices(const char* addressStr);
 
+// Connects to a Hue bulb at addressStr, turns it on, and sets its color to
+// the given RGB (converted to CIE xy chromaticity, the format Hue's BLE
+// color characteristic expects), then disconnects. Targets the
+// community-reverse-engineered Hue BLE control service
+// (932c32bd-0000-47a2-835a-a8d455b859dd) -- unofficial, found via
+// connectAndDiscoverServices() against this specific bulb. Confirmed
+// working end-to-end (bulb visibly changes color) once initBle() enabled
+// bonded/encrypted links -- see initBle()'s comment.
+void setHueBulbColor(const char* addressStr, uint8_t r, uint8_t g, uint8_t b);
+
+// Connects to a Hue bulb at addressStr and writes its power characteristic
+// (on=true -> 0x01, on=false -> 0x00), then disconnects. Useful on its own
+// as an unambiguous on/off sanity check before trusting color writes.
+// Confirmed working (bulb visibly turns off/on).
+void setHueBulbPower(const char* addressStr, bool on);
+
+// Writes a 6-byte structured command "01 01 01 02 01 <brightness>" to
+// characteristic 932c32bd-0007-... -- reported working against a Hue White
+// A60 bulb via gatttool per a public forum thread. brightness is 1-254
+// (Hue's own scale, not 0-255). Not yet empirically confirmed against this
+// bulb (setHueBulbColor()/setHueBulbPower() above cover color and on/off,
+// so this hasn't been re-tested since the bonding fix).
+void setHueBulbBrightness(const char* addressStr, uint8_t brightness);
+
 #endif
