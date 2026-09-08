@@ -8,10 +8,24 @@
 #define HUE_SERVICE_UUID       "932c32bd-0000-47a2-835a-a8d455b859dd"
 #define HUE_POWER_CHAR_UUID    "932c32bd-0002-47a2-835a-a8d455b859dd"  // confirmed working
 #define HUE_COLOR_CHAR_UUID    "932c32bd-0005-47a2-835a-a8d455b859dd"  // confirmed working
-// Reported (via a public forum thread using gatttool against a Hue White
-// A60) to control brightness -- not yet re-tested against this bulb since
-// the bonding fix below (power/color cover the confirmed cases so far).
-#define HUE_CONTROL_CHAR_UUID  "932c32bd-0007-47a2-835a-a8d455b859dd"
+#define HUE_CONTROL_CHAR_UUID  "932c32bd-0007-47a2-835a-a8d455b859dd"  // confirmed working (brightness)
+
+// Standing brightness for every bulb operation -- full brightness was too
+// intense to look at/measure against during testing. Hue's own brightness
+// scale here is 1-254 (confirmed via the forum-documented envelope below:
+// 0x05 read as ~2%, 0xfe as 100%), so 30% is roughly 0.30*254.
+#define HUE_BRIGHTNESS_30_PERCENT 76
+
+// Number of interpolation steps a color transition writes across its
+// duration -- the more steps, the smoother the transition looks, at the
+// cost of one BLE write per step.
+#define HUE_FADE_STEPS 20
+
+// Every setHueBulbColor() call (including setHueBulbWhite()) fades over
+// this short a duration instead of jumping straight to the new color -- see
+// writeHueColorXy()'s comment for why a raw instant jump caused a visible
+// red -> purple -> white artifact.
+#define HUE_QUICK_TRANSITION_MS 150
 
 // Standard "Wide RGB D65" RGB->CIE-xy conversion, as published in Philips'
 // now-archived Hue developer documentation and mirrored across community
@@ -86,60 +100,128 @@ void scanForBleDevices(uint32_t durationSec) {
     scan->clearResults();
 }
 
-// Connects to addressStr (assumed a random address -- true for every Hue
-// bulb address seen so far, identifiable from the top two bits of the
-// first address byte both times) and returns its Hue control service, or
-// nullptr (having already disconnected/logged why) on any failure. Caller
-// owns client and must call client->disconnect() once done, even on
-// success.
-static NimBLERemoteService* connectToHueService(NimBLEClient* client, const char* addressStr) {
+// Held open across calls instead of reconnecting per operation -- a fresh
+// BLE connect handshake costs roughly 1-2s, and paying that on every single
+// power/color/brightness write is what made the button-triggered "turn
+// white" step lag far behind the physical illumination LED it's meant to
+// sync with (by the time a capture finished, the bulb had only just turned
+// white). Reused by every Hue function below; nothing here calls
+// client->disconnect() -- the link just stays up.
+static NimBLEClient* g_hueClient = nullptr;
+
+// Returns the Hue control service over the persistent connection above,
+// connecting (or reconnecting, if the link dropped) only when necessary.
+// Returns nullptr (having logged why) on failure.
+static NimBLERemoteService* getHueService(const char* addressStr) {
+    if (g_hueClient && g_hueClient->isConnected()) {
+        NimBLERemoteService* service = g_hueClient->getService(HUE_SERVICE_UUID);
+        if (service) {
+            return service;
+        }
+        Serial.println("Connected, but lost the Hue service -- reconnecting.");
+        g_hueClient->disconnect();
+    }
+
+    if (!g_hueClient) {
+        g_hueClient = NimBLEDevice::createClient();
+    }
+
+    Serial.printf("Connecting to %s...\n", addressStr);
     NimBLEAddress address(addressStr, BLE_ADDR_RANDOM);
-    if (!client->connect(address)) {
-        Serial.printf("Connect failed. lastErr=%d\n", client->getLastError());
+    if (!g_hueClient->connect(address)) {
+        Serial.printf("Connect failed. lastErr=%d\n", g_hueClient->getLastError());
         return nullptr;
     }
     Serial.println("Connected.");
 
-    NimBLERemoteService* service = client->getService(HUE_SERVICE_UUID);
+    NimBLERemoteService* service = g_hueClient->getService(HUE_SERVICE_UUID);
     if (!service) {
         Serial.println("Hue control service not found.");
-        client->disconnect();
+        g_hueClient->disconnect();
         return nullptr;
     }
     return service;
 }
 
-// Prints a characteristic's current value as hex bytes, prefixed with
-// label -- used to check whether a write actually stuck at the GATT
-// layer (a write reporting "success" only means the peripheral ACKed
-// receiving the bytes, not that its application logic acted on them).
-static void printCharValue(const char* label, NimBLERemoteCharacteristic* ch) {
-    if (!ch || !ch->canRead()) {
-        Serial.printf("%s: not readable\n", label);
+void warmUpHueConnection(const char* addressStr) {
+    getHueService(addressStr);
+}
+
+// Writes the confirmed-working 6-byte "01 01 01 02 01 <brightness>" envelope
+// to the control characteristic (932c32bd-0007-...) on an already-connected
+// service. brightness is 1-254 (Hue's own scale, not 0-255). Silently no-ops
+// (after logging) if the characteristic isn't found/writable, since callers
+// treat brightness as best-effort alongside a power/color write.
+static void writeHueBrightness(NimBLERemoteService* service, uint8_t brightness) {
+    NimBLERemoteCharacteristic* ctrlChar = service->getCharacteristic(HUE_CONTROL_CHAR_UUID);
+    if (!ctrlChar || !ctrlChar->canWrite()) {
+        Serial.println("Control characteristic not found/writable -- brightness left unchanged.");
         return;
     }
-    std::string value = ch->readValue();
-    Serial.printf("%s (%d bytes): ", label, (int)value.size());
-    for (unsigned char c : value) {
-        Serial.printf("%02X ", c);
+    uint8_t payload[6] = {0x01, 0x01, 0x01, 0x02, 0x01, brightness};
+    ctrlChar->writeValue(payload, 6, true);
+    Serial.printf("Brightness write sent: %u/254\n", brightness);
+}
+
+// Last xy this app commanded the bulb to, and whether that's actually
+// happened yet -- lets the next color change fade *from* there instead of
+// jumping straight to the new value.
+static float g_lastHueX = 0.0f;
+static float g_lastHueY = 0.0f;
+static bool g_haveLastHueColor = false;
+
+// Writes targetX/targetY to colorChar, linearly interpolating in xy
+// (CIE chromaticity) space from the last color this app commanded, over
+// roughly durationMs. Falls back to a single direct write if there's no
+// known starting point yet (very first color write) or durationMs is 0.
+//
+// This fades in xy space rather than in RGB space (as an earlier version
+// did, converting each interpolated RGB step to xy via the gamma-corrected
+// conversion above): near white, that RGB->xy conversion is extremely
+// sensitive to small rounding differences in the interpolated 8-bit RGB, so
+// the computed xy wobbled off the direct path between the two endpoints --
+// visible as the bulb swinging through an unrelated hue (purple) partway
+// through what should have been a plain red<->white transition. A straight
+// line in xy space between two in-gamut points can't do that.
+static void writeHueColorXy(NimBLERemoteCharacteristic* colorChar, float targetX, float targetY, uint32_t durationMs) {
+    bool doFade = g_haveLastHueColor && durationMs > 0;
+    int steps = doFade ? HUE_FADE_STEPS : 1;
+    float startX = doFade ? g_lastHueX : targetX;
+    float startY = doFade ? g_lastHueY : targetY;
+    uint32_t stepDelayMs = doFade ? (durationMs / steps) : 0;
+
+    for (int i = 1; i <= steps; i++) {
+        float t = (float)i / (float)steps;
+        float x = startX + t * (targetX - startX);
+        float y = startY + t * (targetY - startY);
+        uint16_t xScaled = (uint16_t)(x * 65535.0f);
+        uint16_t yScaled = (uint16_t)(y * 65535.0f);
+        uint8_t payload[4] = {
+            (uint8_t)(xScaled & 0xFF), (uint8_t)((xScaled >> 8) & 0xFF),
+            (uint8_t)(yScaled & 0xFF), (uint8_t)((yScaled >> 8) & 0xFF),
+        };
+        // Only the final step waits for a response -- intermediate steps use
+        // write-without-response so per-step BLE overhead doesn't eat into
+        // the transition's own timing budget.
+        bool isLastStep = (i == steps);
+        colorChar->writeValue(payload, 4, isLastStep);
+        if (stepDelayMs > 0) {
+            delay(stepDelayMs);
+        }
     }
-    Serial.println();
+
+    g_lastHueX = targetX;
+    g_lastHueY = targetY;
+    g_haveLastHueColor = true;
 }
 
 void connectAndDiscoverServices(const char* addressStr) {
-    Serial.printf("Connecting to %s...\n", addressStr);
-
-    NimBLEClient* client = NimBLEDevice::createClient();
-    NimBLEAddress address(addressStr, BLE_ADDR_RANDOM);
-
-    if (!client->connect(address)) {
-        Serial.printf("Connect failed. lastErr=%d\n", client->getLastError());
-        NimBLEDevice::deleteClient(client);
+    if (!getHueService(addressStr)) {
         return;
     }
-    Serial.println("Connected. Discovering services...");
+    Serial.println("Discovering services...");
 
-    std::vector<NimBLERemoteService*>* services = client->getServices(true);
+    std::vector<NimBLERemoteService*>* services = g_hueClient->getServices(true);
     Serial.printf("Found %d service(s):\n", (int)services->size());
 
     for (NimBLERemoteService* service : *services) {
@@ -153,19 +235,12 @@ void connectAndDiscoverServices(const char* addressStr) {
                 ch->canRead(), ch->canWrite(), ch->canWriteNoResponse(), ch->canNotify());
         }
     }
-
-    client->disconnect();
-    NimBLEDevice::deleteClient(client);
-    Serial.println("Disconnected.");
+    // No disconnect -- the link stays open for reuse (see g_hueClient).
 }
 
 void setHueBulbPower(const char* addressStr, bool on) {
-    Serial.printf("Connecting to %s to turn %s...\n", addressStr, on ? "on" : "off");
-
-    NimBLEClient* client = NimBLEDevice::createClient();
-    NimBLERemoteService* service = connectToHueService(client, addressStr);
+    NimBLERemoteService* service = getHueService(addressStr);
     if (!service) {
-        NimBLEDevice::deleteClient(client);
         return;
     }
 
@@ -174,23 +249,14 @@ void setHueBulbPower(const char* addressStr, bool on) {
         uint8_t value = on ? 0x01 : 0x00;
         powerChar->writeValue(&value, 1, true);
         Serial.printf("Power write sent: %s\n", on ? "on" : "off");
-        printCharValue("Power readback", powerChar);
     } else {
         Serial.println("Power characteristic not found/writable.");
     }
-
-    client->disconnect();
-    NimBLEDevice::deleteClient(client);
-    Serial.println("Disconnected.");
 }
 
 void setHueBulbColor(const char* addressStr, uint8_t r, uint8_t g, uint8_t b) {
-    Serial.printf("Connecting to %s to set color R=%u G=%u B=%u...\n", addressStr, r, g, b);
-
-    NimBLEClient* client = NimBLEDevice::createClient();
-    NimBLERemoteService* service = connectToHueService(client, addressStr);
+    NimBLERemoteService* service = getHueService(addressStr);
     if (!service) {
-        NimBLEDevice::deleteClient(client);
         return;
     }
 
@@ -198,65 +264,64 @@ void setHueBulbColor(const char* addressStr, uint8_t r, uint8_t g, uint8_t b) {
     if (powerChar && powerChar->canWrite()) {
         uint8_t on = 0x01;
         powerChar->writeValue(&on, 1, true);
-        Serial.println("Power write sent: on");
-        printCharValue("Power readback", powerChar);
     } else {
         Serial.println("Power characteristic not found/writable -- continuing anyway.");
     }
 
+    // Standing 30% brightness cap (see HUE_BRIGHTNESS_30_PERCENT) -- applied
+    // on every color write so nothing this app sets to the bulb ever comes
+    // up at full/last brightness.
+    writeHueBrightness(service, HUE_BRIGHTNESS_30_PERCENT);
+
     NimBLERemoteCharacteristic* colorChar = service->getCharacteristic(HUE_COLOR_CHAR_UUID);
     if (!colorChar || !colorChar->canWrite()) {
         Serial.println("Color characteristic not found/writable.");
-        client->disconnect();
-        NimBLEDevice::deleteClient(client);
         return;
     }
 
     float x, y;
     rgbToXy(r, g, b, &x, &y);
-    uint16_t xScaled = (uint16_t)(x * 65535.0f);
-    uint16_t yScaled = (uint16_t)(y * 65535.0f);
+    // Quick (not instant) transition -- an instant jump between very
+    // different colors is what caused the red -> purple -> white artifact;
+    // see writeHueColorXy()'s comment.
+    writeHueColorXy(colorChar, x, y, HUE_QUICK_TRANSITION_MS);
+    Serial.printf("Color write sent: R=%u G=%u B=%u (x=%.4f y=%.4f)\n", r, g, b, x, y);
+}
 
-    // Little-endian uint16 pair, per the community-documented format.
-    uint8_t payload[4] = {
-        (uint8_t)(xScaled & 0xFF), (uint8_t)((xScaled >> 8) & 0xFF),
-        (uint8_t)(yScaled & 0xFF), (uint8_t)((yScaled >> 8) & 0xFF),
-    };
-    colorChar->writeValue(payload, 4, true);
-    Serial.printf("Color write sent: x=%.4f y=%.4f (raw x=%u y=%u)\n", x, y, xScaled, yScaled);
-    printCharValue("Color readback", colorChar);
+void setHueBulbWhite(const char* addressStr) {
+    // Pure white -- used to sync the bulb with the physical illumination LED
+    // at the start of a capture. Goes through setHueBulbColor() so it gets
+    // the same power-on + 30%-brightness handling as any other color.
+    setHueBulbColor(addressStr, 255, 255, 255);
+}
 
-    client->disconnect();
-    NimBLEDevice::deleteClient(client);
-    Serial.println("Disconnected.");
+void fadeHueBulbToColor(const char* addressStr, uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
+    NimBLERemoteService* service = getHueService(addressStr);
+    if (!service) {
+        return;
+    }
+
+    NimBLERemoteCharacteristic* colorChar = service->getCharacteristic(HUE_COLOR_CHAR_UUID);
+    if (!colorChar || !colorChar->canWrite()) {
+        Serial.println("Color characteristic not found/writable.");
+        return;
+    }
+
+    Serial.printf("Fading to R=%u G=%u B=%u over %ums...\n", r, g, b, durationMs);
+
+    // Brightness is left untouched; only color is written. See
+    // writeHueColorXy() -- fades in xy space from whatever color this app
+    // last commanded (expected to be white, from setHueBulbWhite()).
+    float x, y;
+    rgbToXy(r, g, b, &x, &y);
+    writeHueColorXy(colorChar, x, y, durationMs);
+    Serial.println("Fade complete.");
 }
 
 void setHueBulbBrightness(const char* addressStr, uint8_t brightness) {
-    Serial.printf("Connecting to %s to set brightness=%u...\n", addressStr, brightness);
-
-    NimBLEClient* client = NimBLEDevice::createClient();
-    NimBLERemoteService* service = connectToHueService(client, addressStr);
+    NimBLERemoteService* service = getHueService(addressStr);
     if (!service) {
-        NimBLEDevice::deleteClient(client);
         return;
     }
-
-    NimBLERemoteCharacteristic* ctrlChar = service->getCharacteristic(HUE_CONTROL_CHAR_UUID);
-    if (!ctrlChar || !ctrlChar->canWrite()) {
-        Serial.println("Control characteristic not found/writable.");
-        client->disconnect();
-        NimBLEDevice::deleteClient(client);
-        return;
-    }
-
-    // Structured 6-byte command, per the forum-confirmed format: the first
-    // 5 bytes are a fixed envelope, the last byte is the brightness value.
-    uint8_t payload[6] = {0x01, 0x01, 0x01, 0x02, 0x01, brightness};
-    ctrlChar->writeValue(payload, 6, true);
-    Serial.println("Brightness command sent.");
-    printCharValue("Control readback", ctrlChar);
-
-    client->disconnect();
-    NimBLEDevice::deleteClient(client);
-    Serial.println("Disconnected.");
+    writeHueBrightness(service, brightness);
 }
