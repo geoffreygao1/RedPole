@@ -7,7 +7,7 @@
 // driven LOW instead of HIGH -- flip this one constant, nothing else.
 #define LED_ACTIVE_HIGH true
 
-#define LED_GATE_PIN 2  // D1
+#define LED_GATE_PIN 1  // D0
 
 void initLed();
 void ledOn();
