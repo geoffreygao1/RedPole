@@ -4,10 +4,12 @@
 #include <Arduino.h>
 
 // Data pin (DIN) for the LED strip. The carrier board has two LED-strip
-// connector footprints (D9/GPIO8 and D10/GPIO9); only one is populated,
-// wired to D10 -- flip this one constant if you move to the other
-// connector.
-#define LED_STRIP_PIN 9  // D10
+// connector footprints (D9/GPIO8 and D10/GPIO9). D10 was the original
+// choice, but its connector/trace on this specific board turned out not
+// to work (strip never responded, despite correct wiring, common ground,
+// and power confirmed live) -- D9 was tested as a diagnostic swap and
+// works, so it's the one actually in use.
+#define LED_STRIP_PIN 8  // D9
 
 // Number of pixels on the strip -- not yet precisely counted; correct
 // this once you know the exact length. Either direction is harmless: too
