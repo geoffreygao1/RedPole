@@ -112,16 +112,33 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial);
-  delay(1000);
+
+  // Hardware inits happen before waiting on Serial, so the button,
+  // illumination LED, and strip all work even when powered standalone
+  // (battery/wall adapter, no PC ever attached) -- they don't depend on a
+  // USB host being present.
   initLed();
   triggerButton.begin();
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
   initNeoPixelStrip();
+
+  // Bounded wait for a USB host, not unconditional -- lets a connected PC
+  // catch the boot banner below, but standalone operation (no PC ever)
+  // no longer hangs here forever: native USB-CDC's Serial only becomes
+  // truthy once a host application actually opens the port, so an
+  // unconditional `while (!Serial);` left the whole board inert (button,
+  // LEDs, strip -- everything above runs first now regardless) until a PC
+  // connected.
+  unsigned long serialWaitStart = millis();
+  while (!Serial && millis() - serialWaitStart < 3000) {
+    delay(10);
+  }
+  delay(1000);
+
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
   Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color "
-                  "(also sets the LED strip white, then fades it to the "
+                  "(also fades the LED strip white, then fades it to the "
                   "measured color), 't' to test the strip (solid red).");
 }
 

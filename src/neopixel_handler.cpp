@@ -8,11 +8,13 @@
 static Adafruit_NeoPixel strip(LED_STRIP_PIXEL_COUNT, LED_STRIP_PIN, NEO_GRB + NEO_KHZ800);
 
 // Last color this app set the strip to, so a fade can start from there
-// instead of jumping. Defaults to white, matching the strip's cleared
-// (off, but conceptually "blank") state right after initNeoPixelStrip().
-static uint8_t g_lastR = 255;
-static uint8_t g_lastG = 255;
-static uint8_t g_lastB = 255;
+// instead of jumping. Defaults to off (0,0,0), matching the strip's actual
+// state right after initNeoPixelStrip()'s clear() -- NOT white; the very
+// first capture after a fresh boot must fade in from genuinely off, or it
+// snaps instantly to full white instead of ramping up.
+static uint8_t g_lastR = 0;
+static uint8_t g_lastG = 0;
+static uint8_t g_lastB = 0;
 
 static void showSolidColor(uint8_t r, uint8_t g, uint8_t b) {
     // Gamma-corrected: WS2812 pixels are driven with a linear PWM duty
