@@ -11,10 +11,8 @@
 // works, so it's the one actually in use.
 #define LED_STRIP_PIN 8  // D9
 
-// Number of pixels on the strip -- not yet precisely counted; correct
-// this once you know the exact length. Either direction is harmless: too
-// low just leaves the tail pixels dark; too high slightly undercounts the
-// brightness/current margin below (see initNeoPixelStrip()'s comment).
+// Number of pixels on the strip -- confirmed by counting the physical
+// strip.
 #define LED_STRIP_PIXEL_COUNT 50
 
 // The strip shares a single 4A 5V supply with the illumination LED and
