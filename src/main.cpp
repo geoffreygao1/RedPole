@@ -4,7 +4,7 @@
 #include "led_handler.h"
 #include "neopixel_handler.h"
 
-#define LED_FADE_DURATION_MS 300  // white -> measured-color transition length
+#define LED_FADE_DURATION_MS 1000  // white -> measured-color transition length
 
 #define BUTTON_PIN 3        // D2
 #define BUTTON_DEBOUNCE_MS 30

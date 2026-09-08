@@ -124,10 +124,13 @@ static bool initCameraWithFormat(pixformat_t format) {
     // in from the light pipe, not the diffused-through-tissue signal -- and
     // is expected/acceptable since only the center of the frame is used.
     s->set_exposure_ctrl(s, 0);   // disable AEC
-    s->set_aec_value(s, 150);     // fixed exposure -- re-settled after a slight camera hardware
-                                  // adjustment made the previous value (300) read too bright /
-                                  // not red-dominant enough. Confirmed against a real finger:
-                                  // no clipping, correctly red-dominant (e.g. R~173 G~72 B~25).
+    s->set_aec_value(s, 300);     // fixed exposure -- settled after the camera replacement; sits
+                                  // a bit below the ~500+ clamp ceiling (which plateaus around
+                                  // R~171-177) to leave headroom while still reading bright enough.
+                                  // (The "too bright / not red" symptom that briefly motivated
+                                  // dropping this to 150 turned out to be the LED strip's missing
+                                  // gamma correction, not the camera reading itself -- see the
+                                  // neopixel_handler.cpp gamma32() fix. Reverted back to 300.)
     s->set_gain_ctrl(s, 0);       // disable AGC
     s->set_agc_gain(s, 0);        // minimum gain -- confirmed clipping-free with updated hardware
     s->set_whitebal(s, 0);        // disable AWB
