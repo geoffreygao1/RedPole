@@ -9,7 +9,7 @@
 // if you tune one; the host tool's comment explains the rationale (a
 // straight per-channel scale doesn't work; this needs a true HSV hue
 // rotation that holds saturation/value fixed).
-#define HUE_SHIFT_TOWARD_RED 0.7f
+#define HUE_SHIFT_TOWARD_RED 0.65f
 
 // Applies the same "color-biased + normalized" transform as
 // tools/capture_photo.py's print_color_summary(): rotate hue partway
