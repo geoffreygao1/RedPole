@@ -15,7 +15,16 @@ static uint8_t g_lastG = 255;
 static uint8_t g_lastB = 255;
 
 static void showSolidColor(uint8_t r, uint8_t g, uint8_t b) {
-    uint32_t color = strip.Color(r, g, b);
+    // Gamma-corrected: WS2812 pixels are driven with a linear PWM duty
+    // cycle, but human brightness perception is non-linear, so an
+    // uncorrected moderately-red value (e.g. R=255 G=49 B=36) renders far
+    // paler/washed-out ("salmon") than the same value looks in a photo or
+    // hex swatch. gamma32() remaps through the library's built-in gamma
+    // table before the color ever reaches the strip -- this is the single
+    // choke point every strip-color function (setStripColor(),
+    // fadeStripToColor()) goes through, so gamma correction applies
+    // everywhere.
+    uint32_t color = strip.gamma32(strip.Color(r, g, b));
     for (uint16_t i = 0; i < strip.numPixels(); i++) {
         strip.setPixelColor(i, color);
     }
