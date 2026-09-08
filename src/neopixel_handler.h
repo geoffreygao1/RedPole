@@ -32,10 +32,6 @@
 // Call once from setup() before any other function below.
 void initNeoPixelStrip();
 
-// Sets every pixel to solid white -- used to sync the strip with the
-// physical illumination LED at the start of a capture.
-void setStripWhite();
-
 // Sets every pixel to the given RGB instantly (no fade) -- used only by
 // the 't' manual test command as a quick hardware sanity check
 // independent of a full capture cycle.
@@ -43,9 +39,10 @@ void setStripColor(uint8_t r, uint8_t g, uint8_t b);
 
 // Gradually interpolates every pixel's color, over roughly durationMs
 // milliseconds, from whatever color this app last set the strip to (see
-// setStripWhite()/setStripColor()) to the given RGB -- used right after a
-// capture to reflect the measured finger color without a jarring instant
-// jump.
+// setStripColor()/fadeStripToColor() itself) to the given RGB -- used both
+// to ease the strip to white at the start of a capture and, right after a
+// capture, to reflect the measured finger color -- either way, without a
+// jarring instant jump.
 void fadeStripToColor(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs);
 
 #endif

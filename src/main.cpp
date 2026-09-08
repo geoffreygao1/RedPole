@@ -47,12 +47,12 @@ void runDebugCaptureWithIllumination() {
 
 CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   ledOn();
-  // Strip goes white in step with the physical illumination LED -- on every
-  // trigger, regardless of whatever color it was showing from a previous
-  // scan (this call sets it fresh each time, so there's no stale state to
-  // reset). Direct GPIO output, not a Bluetooth round trip -- effectively
-  // instant, unlike the old Hue-bulb version.
-  setStripWhite();
+  // Strip fades to white in step with the physical illumination LED --
+  // gradual rather than an instant snap, since jumping straight from
+  // whatever color a previous scan left showing looks jarring. The
+  // physical illumination LED itself still turns on instantly above
+  // (that's unaffected); only the strip's own transition is eased.
+  fadeStripToColor(255, 255, 255, LED_FADE_DURATION_MS);
   if (checkStillActive && !checkStillActive()) {
     ledOff();
     Serial.println("Cancelled (released before capture)");
@@ -90,7 +90,7 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   uint8_t stripR = (uint8_t)constrain(avg.r + 0.5f, 0.0f, 255.0f);
   uint8_t stripG = (uint8_t)constrain(avg.g + 0.5f, 0.0f, 255.0f);
   uint8_t stripB = (uint8_t)constrain(avg.b + 0.5f, 0.0f, 255.0f);
-  // Gradual, not instant -- the strip is white from the setStripWhite()
+  // Gradual, not instant -- the strip is white from the fadeStripToColor()
   // call above; fade it over to the measured color instead of snapping.
   fadeStripToColor(stripR, stripG, stripB, LED_FADE_DURATION_MS);
 

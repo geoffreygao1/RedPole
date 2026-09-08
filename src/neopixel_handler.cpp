@@ -8,9 +8,8 @@
 static Adafruit_NeoPixel strip(LED_STRIP_PIXEL_COUNT, LED_STRIP_PIN, NEO_GRB + NEO_KHZ800);
 
 // Last color this app set the strip to, so a fade can start from there
-// instead of jumping. Defaults to white; in practice setStripWhite() is
-// always called before the first fadeStripToColor() in the real capture
-// flow (see main.cpp), so this default is never actually relied on.
+// instead of jumping. Defaults to white, matching the strip's cleared
+// (off, but conceptually "blank") state right after initNeoPixelStrip().
 static uint8_t g_lastR = 255;
 static uint8_t g_lastG = 255;
 static uint8_t g_lastB = 255;
@@ -41,13 +40,6 @@ void initNeoPixelStrip() {
     Serial.printf(
         "NeoPixel strip initialized: %d pixels, brightness=%u/255 (current cap %dmA)\n",
         LED_STRIP_PIXEL_COUNT, brightness, LED_STRIP_MAX_CURRENT_MA);
-}
-
-void setStripWhite() {
-    showSolidColor(255, 255, 255);
-    g_lastR = 255;
-    g_lastG = 255;
-    g_lastB = 255;
 }
 
 void setStripColor(uint8_t r, uint8_t g, uint8_t b) {
