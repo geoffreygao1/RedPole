@@ -3,6 +3,7 @@
 #include "button_handler.h"
 #include "led_handler.h"
 #include "neopixel_handler.h"
+#include "color_bias.h"
 
 #define LED_FADE_DURATION_MS 1000  // white -> measured-color transition length
 
@@ -55,6 +56,12 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   fadeStripToColor(255, 255, 255, LED_FADE_DURATION_MS);
   if (checkStillActive && !checkStillActive()) {
     ledOff();
+    // A cancelled capture measured nothing -- leaving the strip lit white
+    // (an artifact of the aborted "starting" fade above) would be
+    // misleading, so fade it off. The illumination LED above still cuts
+    // instantly (that's the safety-critical one, per the ISR); the strip is
+    // just a visual indicator, so easing it off looks better than a snap.
+    fadeStripToColor(0, 0, 0, LED_FADE_DURATION_MS);
     Serial.println("Cancelled (released before capture)");
     return CAPTURE_CANCELLED;
   }
@@ -66,6 +73,7 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
 
   if (checkStillActive && !checkStillActive()) {
     ledOff();
+    fadeStripToColor(0, 0, 0, LED_FADE_DURATION_MS);  // see the comment on the identical call above
     Serial.println("Cancelled (released after debug capture)");
     return CAPTURE_CANCELLED;
   }
@@ -87,9 +95,14 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   // ordering costs nothing and matches the established pattern.
   ledOff();
 
-  uint8_t stripR = (uint8_t)constrain(avg.r + 0.5f, 0.0f, 255.0f);
-  uint8_t stripG = (uint8_t)constrain(avg.g + 0.5f, 0.0f, 255.0f);
-  uint8_t stripB = (uint8_t)constrain(avg.b + 0.5f, 0.0f, 255.0f);
+  // Same "color-biased + normalized" transform as
+  // tools/capture_photo.py's print_color_summary() -- found, through that
+  // tool's testing, to be the best-looking representation of the raw
+  // reading (a straight per-channel scale looked wrong; see
+  // color_bias.h's comment). Purely a display preference for the strip;
+  // the analysis/Serial output above stays the raw, unbiased reading.
+  uint8_t stripR, stripG, stripB;
+  applyColorBiasAndNormalize(avg.r, avg.g, avg.b, &stripR, &stripG, &stripB);
   // Gradual, not instant -- the strip is white from the fadeStripToColor()
   // call above; fade it over to the measured color instead of snapping.
   fadeStripToColor(stripR, stripG, stripB, LED_FADE_DURATION_MS);
