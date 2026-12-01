@@ -12,8 +12,10 @@
 #define BUTTON_PIN 3        // D2
 #define BUTTON_DEBOUNCE_MS 30
 
-#define LED_SETTLE_MS 50        // let the LED reach steady output before reading
-#define READ_TIMEOUT_MS 2000    // a full read is ~100 ms at the default settings
+// LED on-time per lit read ~= LED_SETTLE_MS + 2 passes (~150 ms each, see
+// AS7341_ASTEP) ~= 500 ms. Was 50 ms settle + 2 x 50 ms ~= 150 ms.
+#define LED_SETTLE_MS 200       // let the LED reach steady output before reading
+#define READ_TIMEOUT_MS 2000    // a full read is ~300 ms at the default settings
 #define STREAM_MAX_MS 30000     // streaming leaves the LED on, so it can't run forever
 
 TriggerButton triggerButton(BUTTON_PIN, BUTTON_DEBOUNCE_MS);
@@ -100,6 +102,9 @@ void loop() {
     cmd.toLowerCase();
     if (cmd == "?") {
       printHelp();
+      if (sensorOk) {
+        printAs7341Settings();  // tools/as7341_color.py reads full scale from this
+      }
     } else if (!sensorOk) {
       Serial.println("Sensor not initialized -- fix wiring and reset.");
     } else if (cmd == "r" && !streaming) {

@@ -1,7 +1,8 @@
 # RedPole finger-color sensor: session handoff
 
 Written for the next Claude agent picking this up on another computer.
-State described here is as of commit `9792b4c` on `as7341-test`. Where this
+State described here is as of the 2026-12-01 hardware bring-up commit on
+`as7341-test` (after `7005318`). Where this
 file and an older spec/plan disagree, this file and the "As-built deltas"
 section of `docs/superpowers/specs/2026-09-08-neopixel-led-strip-design.md`
 win.
@@ -16,11 +17,12 @@ an LED. Firmware is PlatformIO/Arduino on a Seeed XIAO ESP32S3 Sense.
   an illumination LED, the camera measures the finger's color, and a
   50-pixel NeoPixel strip fades to that color. (This replaced an earlier
   Philips Hue bulb version.)
-- **`as7341-test` is a build-verified-only bring-up test** for an Adafruit
-  AS7341 spectral sensor, being evaluated to replace the camera. It has
-  **never been run on hardware.**
-- **Immediate next step:** wire the AS7341, flash `as7341-test`, run the
-  test (section 7).
+- **`as7341-test` is a hardware-verified bring-up test** (2026-12-01) for an
+  Adafruit AS7341 spectral sensor, being evaluated to replace the camera.
+  Wired, flashed and read with a finger on a same-side ring light; see
+  section 7 for results. `tools/as7341_color.py` shows the sensed color live.
+- **Immediate next step:** the design decision in section 9 item 2 (how the
+  AS7341 replaces the camera), starting with brainstorming.
 
 ## 1. Standing instructions from the user (follow these)
 
@@ -106,6 +108,7 @@ slightly adjusted by the user later).
 - `as7341_handler.*`: AS7341 test driver.
 - `touch_handler.*`: dead code from an earlier iteration, not used.
 - `tools/capture_photo.py`: host-side viewer/analyzer (section 8).
+- `tools/as7341_color.py`: live AS7341 color viewer (section 8).
 - `docs/superpowers/specs|plans/`: design specs and plans for each phase.
 
 ## 5. Capture flow on `neopixel-strip` (hardware-verified)
@@ -147,8 +150,23 @@ Color pipeline for the strip: raw average RGB -> HSV hue rotated toward red by
   sending commands.
 - The port is busy while `capture_photo.py` is open; close it before
   flashing.
-- The COM port changed between sessions (COM8, then COM3). Check with
-  `python -m serial.tools.list_ports`.
+- The COM port changed between sessions (COM8, then COM3, then COM8 on the
+  2026-12-01 machine). Check with `python -m serial.tools.list_ports`.
+- On the 2026-12-01 machine, opening the port did **not** reset the board
+  (no boot banner); toggle RTS to reset if you need the banner.
+- If the board vanishes from USB entirely (no COM port and no failed device
+  in Device Manager), suspect the sensor wiring or the cable before the
+  firmware. It came back after the AS7341 was disconnected and rewired.
+- On that machine `python` on PATH is KiCad's bundled interpreter (no Tk);
+  build `tools/venv` from the user's own Python 3.11
+  (`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`).
+
+**AS7341 / ring light**
+- With the ring light, the LED reaches the sensor only through the finger.
+  With nothing on the sensor, a lit read equals a dark read; that is not an
+  LED fault. Test with a finger in place.
+- An uncovered sensor in room light reads high (Clear ~8700, NIR highest at
+  256x / 150 ms). Take the dark reference with the finger on.
 - Image dumps are huge base64 floods. When scripting, filter for lines like
   `Center RGB`.
 
@@ -180,23 +198,39 @@ Waveshare's AS7341 module was not checked.
 - Interpretation: "power LEDs" = the MOSFET illumination LED on D0.
 - Commands: `r` or the button = LED on, read, LED off, print a table; `d` =
   dark read (LED stays off); `s` = stream with LED on (auto-stops after 30
-  s); `+`/`-` = gain; `?` = help.
-- Starts at 16x gain, ATIME=29, ASTEP=599 (~50 ms per pass, two passes per
-  read). Adafruit's example settings (100/999/256x) would saturate.
+  s); `+`/`-` = gain; `?` = help plus the current settings line.
+- Starts at 256x gain, ATIME=29, ASTEP=1799 (~150 ms per pass, two passes
+  per read, full scale 54000) with a 200 ms LED settle, so the LED is on
+  ~500 ms per lit read. The user asked for a longer on-time than the original
+  ~150 ms (16x, ASTEP=599, 50 ms settle). Full scale grows with ASTEP up to
+  the 65535 cap at ASTEP=2183, so longer passes don't push toward saturation
+  until then.
 - Library: `adafruit/Adafruit AS7341@^1.4.0` plus `adafruit/Adafruit BusIO`
   (PlatformIO resolves both; the build passes).
 - It uses the non-blocking `startReading()` / `checkReadingProgress()` with
   our own 2 s timeout. The library's `readAllChannels()` can wait forever on
   a stuck sensor, which would leave the LED on.
 
-**Unverified, check on hardware first:**
-- The non-blocking read path and the channel buffer layout (indices 0-5 =
-  F1-F4, Clear, NIR; 6-11 = F5-F8, Clear, NIR). Sanity check: Clear should be
-  roughly >= each F channel, and NIR low under a white LED.
-- Full-scale formula `min(65535, (ATIME+1)*(ASTEP+1))` for the near-saturation
-  warning. It comes from the datasheet as recalled; the library has no
-  saturation flag.
-- That 16x is a sensible starting gain with the finger and LED in place.
+**Verified on hardware (2026-12-01), finger on a same-side ring light:**
+- Sensor found at 0x39 on D4/D5 (an I2C scan showed nothing with SDA/SCL
+  swapped, and both lines idle HIGH from the breakout's pull-ups).
+- The non-blocking read path and channel layout work: Clear >= every F
+  channel, NIR low under the LED, spectrum peaks at 590-630 nm.
+- LED off after every `r`, after stopping `s`, and after failed reads.
+- At 16x / 50 ms the signal was only ~3% of full scale (F1 ~13 counts). At
+  256x / 50 ms: Clear ~8500 (~47% of 18000), F1 ~203, dark Clear ~37. The
+  library's basic counts matched between 16x and 256x (0.661 vs 0.666), so
+  gain scaling is linear. Repeat reads agreed within ~0.5%; streaming drifted
+  ~1% over 3 s (LED warm-up).
+- 256x / 150 ms was then flashed and confirmed by the user in the viewer
+  (same orange). Full-scale formula not stress-tested (nothing saturated).
+
+**Sensed color.** The finger reads orange (about `#FF9615`, xy 0.514/0.425,
+uncalibrated), while looking through the finger reads deep red. This is
+expected: same-side paths are a few mm and shallow, so 550-600 nm survives
+that a full transmission path would absorb (Beer-Lambert), plus surface
+reflection and the LED's own warm spectrum. The camera version's
+`HUE_SHIFT_TOWARD_RED` was compensating for the same effect by eye.
 
 ## 8. Dev environment
 
@@ -220,17 +254,37 @@ an ROI overlay), `listen` (passive, for button-triggered captures). Its
 `0.6`. `tools/README.md` is stale: it mentions only the basic capture mode and
 the `sensor` branch.
 
+AS7341 live color viewer (Tk window; needs a Python with Tk):
+
+    tools\venv\Scripts\python.exe tools\as7341_color.py --port COM8
+
+Buttons/keys: Read (`r`), Live (space, repeats single lit reads, so closing
+it can never leave the LED on), Dark ref (`d`, auto at startup and after a
+gain change), Gain +/-. Shows the estimated color (CIE-weighted bands ->
+sRGB, brightness-normalized, uncalibrated), a strip preview using the
+firmware's 0.6 hue shift, and the dark-subtracted spectrum. Tests:
+`tools\venv\Scripts\python.exe -m pytest tools/`. Close the viewer before
+flashing; it holds the port.
+
 `.superpowers/sdd/progress.md` (the subagent-workflow ledger) is local-only and
 won't exist on another machine. All three recorded plans are complete.
 
 ## 9. Open items
 
-1. **Run the AS7341 test on hardware** (wire it, confirm the COM port, flash,
-   try `d`, `r`, `s`, `+`/`-`). Confirm the unverified items in section 7.
+1. ~~Run the AS7341 test on hardware~~ Done 2026-12-01 (section 7). Not yet
+   tried: the button press as the only trigger in a clean run (a few
+   unexplained "Lit reading" lines appeared once; likely the user pressing
+   it), and the unplug-mid-stream fault test.
 2. **Design decision, needs brainstorming first:** how the AS7341 would
    replace the camera in the capture flow: mapping bands to RGB (calibration),
    feeding the existing bias/normalize/gamma pipeline, light source choice,
-   baffle/diffuser, and whether to keep the camera.
+   baffle/diffuser, and whether to keep the camera. Idea raised with the user
+   for the orange-vs-red gap: take a white reference I0 (paper/PTFE in place
+   of the finger), compute per-band T = I/I0, and show I0 * T^k to simulate a
+   k-times-longer path (k ~3-5 by eye) instead of a hue rotation. Offered as
+   a viewer slider first; not built yet. Hardware options: wider ring-to-
+   sensor spacing, an opaque wall so light reaches the sensor only through
+   tissue, cross-polarizers to cut surface reflection.
 3. **Undecided review findings on `neopixel-strip`:**
    - Keep the Python `HUE_SHIFT_TOWARD_RED` in sync with the firmware (set it
      to match), or document that they're intentionally different? The strip
@@ -241,4 +295,7 @@ won't exist on another machine. All three recorded plans are complete.
      instantly via the ISR). Options: a shorter pre-capture ramp, or check the
      button inside the fade.
 4. Push the `sensor` branch if the user wants the Hue version on the remote.
-5. Refresh `tools/README.md`.
+5. Refresh `tools/README.md` (also add `as7341_color.py`).
+6. `src/color_bias.cpp`'s comment says R=179.3 G=70.2 B=25.1 -> `#FF3124`;
+   that is the old 0.8 shift. At the current 0.6 it gives `#FF3D24` (see
+   `tools/test_as7341_color.py`). Comment only.

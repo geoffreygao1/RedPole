@@ -3,11 +3,13 @@
 #include <Adafruit_AS7341.h>
 
 // Integration time per pass = (ATIME + 1) * (ASTEP + 1) * 2.78 us, per the
-// library's docs: 30 * 600 * 2.78 us ~= 50 ms. (Adafruit's example uses
-// 100 / 999 / 256x, ~281 ms -- far more sensitive than a lit fingertip a few
-// millimetres from an LED needs, and it saturates easily.)
+// library's docs: 30 * 1800 * 2.78 us ~= 150 ms. Full scale scales with it
+// ((ATIME+1)*(ASTEP+1) = 54000, under the 65535 cap), so a longer pass gives
+// more counts and less noise without moving the reading closer to
+// saturation. Keep ASTEP <= 2183 at this ATIME, or the cap kicks in and
+// longer passes start pushing channels toward full scale. (Was 599 / ~50 ms.)
 #define AS7341_ATIME 29
-#define AS7341_ASTEP 599
+#define AS7341_ASTEP 1799
 
 const char* const AS7341_CHANNEL_NAMES[AS7341_CHANNEL_COUNT] = {
     "F1 415nm", "F2 445nm", "F3 480nm", "F4 515nm", "F5 555nm",
@@ -25,7 +27,7 @@ static const char* const GAIN_LABELS[] = {
     "0.5x", "1x", "2x", "4x", "8x", "16x", "32x", "64x", "128x", "256x", "512x",
 };
 static const int GAIN_STEP_COUNT = sizeof(GAIN_STEPS) / sizeof(GAIN_STEPS[0]);
-static int g_gainIndex = 5;  // 16x: mid-range starting point, adjust with +/-
+static int g_gainIndex = 9;  // 256x: lit Clear ~47% of full scale in the 2026-12-01 bench test; adjust with +/-
 
 // Approximate ADC full scale: the datasheet caps the count at 65535 and, as
 // I understand it, at (ATIME+1)*(ASTEP+1) -- 18000 here. The Adafruit
