@@ -36,6 +36,10 @@ static void rgbToHsv(float r, float g, float b, float* h, float* s, float* v) {
     *h = hh / 6.0f;
 }
 
+// Precondition: h in [0, 1). A negative h would make `i % 6` negative in C
+// (Python's colorsys wraps it into 0-5) and fall through to the default
+// case. applyColorBias() below guarantees this range, so it's unreachable
+// today -- keep it that way if this gets a second caller.
 static void hsvToRgb(float h, float s, float v, float* r, float* g, float* b) {
     if (s <= 0.0f) {
         *r = *g = *b = v;

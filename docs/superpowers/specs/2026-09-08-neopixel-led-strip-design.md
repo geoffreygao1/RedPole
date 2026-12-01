@@ -186,3 +186,39 @@ Manual hardware test only (consistent with the rest of this project):
 6. Once the actual pixel count is known, correct `LED_STRIP_PIXEL_COUNT`
    and re-verify the strip still looks fully lit (no dark tail) and that
    the current draw assumption still holds.
+
+## As-built deltas (after hardware verification)
+
+The sections above are the original design. Real-hardware testing changed
+the following; where they disagree, this section governs.
+
+- **Strip data pin is D9/GPIO8, not D10/GPIO9.** The D10 connector footprint
+  on this carrier board never drove the strip (wiring, common ground and
+  power all confirmed); D9 worked as a diagnostic swap and is now the pin.
+- **Gamma correction.** Every strip write goes through
+  `Adafruit_NeoPixel::gamma32()` in `showSolidColor()`. Without it a
+  correctly measured red (`#FF3124`) rendered as a washed-out salmon.
+- **`setStripWhite()` was removed.** Fading to white is
+  `fadeStripToColor(255, 255, 255, ...)`, so the strip eases into white at
+  capture start instead of snapping.
+- **Fade duration is 1000 ms** (`LED_FADE_DURATION_MS` in `main.cpp`), not
+  300 ms, and one constant drives all three transitions: to white at capture
+  start, to measured color at the end, and to off on cancel.
+- **Cancelled captures fade the strip off** (both cancellation checkpoints)
+  instead of leaving it stuck white. The illumination LED still cuts
+  instantly via the release ISR; only the strip's own transition is eased.
+- **New `color_bias.h/.cpp`.** The strip shows the "color-biased +
+  normalized" transform from `tools/capture_photo.py` (HSV hue rotation
+  toward red, then rescale so R=255) rather than the raw reading.
+  `HUE_SHIFT_TOWARD_RED` is tuned by eye and is currently `0.6`; the Python
+  tool's constant is separate and not kept in sync. Serial output stays the
+  raw, unbiased reading.
+- **Camera exposure** stays at `aec_value = 300`. It was briefly lowered to
+  150 while chasing a "too bright / not red" symptom that was actually the
+  missing strip gamma.
+- **`LED_STRIP_PIXEL_COUNT = 50`** is confirmed against the physical strip.
+- **Standalone boot.** `setup()` initializes the LED, button and strip before
+  a bounded (3 s) wait for USB Serial, instead of blocking forever on
+  `while (!Serial)`, so the rig runs without a PC attached.
+- **`g_lastR/G/B` default to off**, matching the cleared strip, so the first
+  capture after boot fades in instead of snapping to white.

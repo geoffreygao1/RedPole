@@ -66,15 +66,24 @@ void fadeStripToColor(uint8_t r, uint8_t g, uint8_t b, uint32_t durationMs) {
     uint8_t startB = g_lastB;
     uint32_t stepDelayMs = durationMs / LED_STRIP_FADE_STEPS;
 
+    // Under LED_STRIP_FADE_STEPS ms the per-step delay truncates to zero and
+    // every step would run back to back -- an instant jump anyway, just
+    // after many redundant strip writes. Do the one write that matters.
+    if (stepDelayMs == 0) {
+        showSolidColor(r, g, b);
+        g_lastR = r;
+        g_lastG = g;
+        g_lastB = b;
+        return;
+    }
+
     for (int i = 1; i <= LED_STRIP_FADE_STEPS; i++) {
         float t = (float)i / (float)LED_STRIP_FADE_STEPS;
         uint8_t stepR = (uint8_t)(startR + t * ((float)r - startR) + 0.5f);
         uint8_t stepG = (uint8_t)(startG + t * ((float)g - startG) + 0.5f);
         uint8_t stepB = (uint8_t)(startB + t * ((float)b - startB) + 0.5f);
         showSolidColor(stepR, stepG, stepB);
-        if (stepDelayMs > 0) {
-            delay(stepDelayMs);
-        }
+        delay(stepDelayMs);
     }
 
     g_lastR = r;

@@ -5,7 +5,8 @@
 #include "neopixel_handler.h"
 #include "color_bias.h"
 
-#define LED_FADE_DURATION_MS 1000  // white -> measured-color transition length
+#define LED_FADE_DURATION_MS 1000  // every strip transition: ->white at capture start,
+                                   // ->off on cancel, ->measured color at the end
 
 #define BUTTON_PIN 3        // D2
 #define BUTTON_DEBOUNCE_MS 30
