@@ -20,9 +20,33 @@ the system Python.
 
     python tools/capture_photo.py --port COM5
 
-Omit `--port` to pick from a list of detected serial ports. Press Enter to
-capture a photo — it saves to `captures/` and opens automatically. Ctrl+C
-to quit.
+Omit `--port` to pick from a list of detected serial ports. The default
+`view` mode opens a window that shows every picture the board sends,
+including ones from the physical button (with the on-device color
+reading when the capture completes). Space takes a picture, L toggles live view
+(one capture after another, auto-stops after 60 s; the illumination LED
+flashes on for each frame), G toggles the aiming guides (center crosshair
+and the analysis circle), S saves the current frame to `captures/`, R
+resets the best focus score. Turn the lens until the focus score peaks.
+
+Capture/Live send `w` by default ("Measured frame": the very RGB565 frame
+the color is averaged from, sent back as a JPEG, plus its analysis), or
+`v` ("Camera JPEG": the camera's own JPEG, a separate frame through a
+different pipeline that can look brighter/clipped compared with what's
+measured). Neither touches the strip. The color boxes show the measured average inside the analysis
+circle and the color the strip would get (hue shift 0.6 toward red, R
+scaled to 255), with per-channel min/max and a CLIP flag.
+
+The camera settings sliders (exposure, gain, brightness, white balance, and
+the analysis circle's size and X/Y position) send `set <name> <value>` to
+the board, used from the next capture. "Save to device" stores them in
+flash so they survive a reboot (and apply to standalone button captures);
+"Reset to defaults" clears that and goes back to the `CAMERA_*` defines in
+`src/camera_handler.h`. These need the firmware with the `set`/`save`/`v`
+commands.
+
+`--mode capture` is the older flow: press Enter to capture a photo — it
+saves to `captures/` and opens automatically. Ctrl+C to quit.
 
 ## Running the unit test
 
