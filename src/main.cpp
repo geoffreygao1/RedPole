@@ -17,11 +17,16 @@ unsigned long cooldownUntil = 0;
 
 enum CaptureOutcome { CAPTURE_DONE, CAPTURE_CANCELLED };
 
+// Set by the release ISR. Cleared when a button capture starts, so it means
+// "released at some point during this capture" -- a release-and-press-again
+// mid-capture still counts, since the ISR cut the LED at the release.
+volatile bool g_releasedDuringCapture = false;
+
 bool buttonStillHeld() {
   // A direct, fresh pin read -- not the cached isPressed() -- since this is
   // called mid-capture where update() isn't running to keep that cache
   // current. See TriggerButton::isPhysicallyPressed() for why.
-  return triggerButton.isPhysicallyPressed();
+  return !g_releasedDuringCapture && triggerButton.isPhysicallyPressed();
 }
 
 // Fires the instant the button releases (RISING edge -- INPUT_PULLUP means
@@ -36,6 +41,7 @@ bool buttonStillHeld() {
 // call itself, or touch Serial -- both are unsafe/unpredictable from an ISR.
 void IRAM_ATTR onButtonReleaseISR() {
   ledOff();
+  g_releasedDuringCapture = true;
 }
 
 void runDebugCaptureWithIllumination() {
@@ -45,6 +51,42 @@ void runDebugCaptureWithIllumination() {
   sendPhotoBase64();
   deinitCamera();
   ledOff();
+}
+
+// 'v' (the viewer's capture): debug image plus the color analysis, like a
+// button capture but without the strip fades or cancel checks. The LED is
+// on for the whole of it and off at the end; none of these calls can return
+// early past ledOff() (a failed init/capture just prints and carries on).
+void runViewerCaptureWithIllumination() {
+  ledOn();
+  initCamera();
+  capturePhotoToRAM();
+  sendPhotoBase64();
+  deinitCamera();
+  initCameraAnalysis();
+  RgbAverage avg = captureAndAnalyzeCenterColor();
+  deinitCamera();
+  ledOff();
+  printAnalysis(avg);
+}
+
+// 'w' (the viewer's "analysis frame" capture): one RGB565 frame, the very
+// one the color is averaged from, sent back as a JPEG so the viewer shows
+// exactly what's measured. The LED goes off as soon as the frame is in
+// memory; grabAnalysisFrame() can't return early past the ledOff() below.
+void runAnalysisFrameCaptureWithIllumination() {
+  RgbAverage avg = {0, 0, 0, 0, 255, 0, 255, 0, 255, 0};
+  ledOn();
+  initCameraAnalysis();
+  camera_fb_t* fb = grabAnalysisFrame();
+  ledOff();
+  if (fb) {
+    avg = analyzeFrame(fb);
+    sendFrameAsJpeg(fb);
+    esp_camera_fb_return(fb);
+  }
+  deinitCamera();
+  printAnalysis(avg);
 }
 
 CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
@@ -67,34 +109,38 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
     return CAPTURE_CANCELLED;
   }
 
-  initCamera();
-  capturePhotoToRAM();
-  sendPhotoBase64();
-  deinitCamera();
+  // One frame does both jobs: it's averaged for the color and sent back as
+  // the picture, so the picture always shows exactly what was measured.
+  // (This used to be a separate JPEG capture first, then a second frame for
+  // the color -- ~1.3 s longer to hold, and the two frames didn't match.)
+  initCameraAnalysis();
+  camera_fb_t* fb = grabAnalysisFrame();
 
-  if (checkStillActive && !checkStillActive()) {
-    ledOff();
+  // A release while the frame was being grabbed cut the LED (ISR), so the
+  // frame may be unlit -- only use it if the button was held throughout.
+  // Checked once the frame is in memory, before anything is reported.
+  bool heldThroughout = !checkStillActive || checkStillActive();
+
+  // Illumination off as soon as the frame is in memory -- nothing after
+  // this needs light (and the ISR already cut it on any release).
+  ledOff();
+
+  if (!fb || !heldThroughout) {
+    if (fb) {
+      esp_camera_fb_return(fb);
+    }
+    deinitCamera();
     fadeStripToColor(0, 0, 0, LED_FADE_DURATION_MS);  // see the comment on the identical call above
-    Serial.println("Cancelled (released after debug capture)");
+    Serial.println(fb ? "Cancelled (released before the color was measured)"
+                      : "Cancelled (camera returned no frame)");
     return CAPTURE_CANCELLED;
   }
 
-  initCameraAnalysis();
-  RgbAverage avg = captureAndAnalyzeCenterColor(ANALYSIS_ROI_RADIUS_FRACTION);
-  Serial.printf(
-      "Center RGB: R=%.1f (min=%u max=%u) G=%.1f (min=%u max=%u) "
-      "B=%.1f (min=%u max=%u) (n=%u px)\n",
-      avg.r, avg.rMin, avg.rMax,
-      avg.g, avg.gMin, avg.gMax,
-      avg.b, avg.bMin, avg.bMax,
-      avg.sampleCount);
+  RgbAverage avg = analyzeFrame(fb);
+  sendFrameAsJpeg(fb);
+  esp_camera_fb_return(fb);
   deinitCamera();
-
-  // Illumination off first -- the button-release ISR already guarantees
-  // this happens immediately on release, and now that the strip fade is a
-  // direct GPIO operation (not BLE), it's fast too, but keeping this
-  // ordering costs nothing and matches the established pattern.
-  ledOff();
+  printAnalysis(avg);
 
   // Same "color-biased + normalized" transform as
   // tools/capture_photo.py's print_color_summary() -- found, through that
@@ -119,6 +165,7 @@ void setup() {
   // (battery/wall adapter, no PC ever attached) -- they don't depend on a
   // USB host being present.
   initLed();
+  loadCameraSettings();  // saved tuning, if any, so button captures use it standalone too
   triggerButton.begin();
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
   initNeoPixelStrip();
@@ -141,6 +188,10 @@ void setup() {
   Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color "
                   "(also fades the LED strip white, then fades it to the "
                   "measured color), 't' to test the strip (solid red).");
+  Serial.println("Camera tuning: 'set exposure|gain|wb|brightness|roi|roi_x|roi_y <value>', "
+                 "'camera' to print, 'save' to keep after reboot, 'defaults' to reset. "
+                 "'v' = capture + color analysis without the strip.");
+  printCameraSettings();
 }
 
 void loop() {
@@ -152,8 +203,14 @@ void loop() {
       runDebugCaptureWithIllumination();
     } else if (cmd == "a") {
       runFullCaptureWithIllumination(nullptr);
+    } else if (cmd == "v") {
+      runViewerCaptureWithIllumination();
+    } else if (cmd == "w") {
+      runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "t") {
       setStripColor(255, 0, 0);  // pure red -- easy hardware sanity check
+    } else {
+      handleCameraSettingCommand(cmd);  // "set exposure 450", "camera", ...
     }
   }
 
@@ -161,6 +218,7 @@ void loop() {
   bool inCooldown = millis() < cooldownUntil;
   bool pressed = triggerButton.wasPressed();
   if (!inCooldown && pressed) {
+    g_releasedDuringCapture = false;  // only releases from here on count
     runFullCaptureWithIllumination(buttonStillHeld);
     cooldownUntil = millis() + BUTTON_COOLDOWN_MS;
   }

@@ -3,10 +3,131 @@
 #include <Arduino.h>
 #include "camera_handler.h"
 #include "esp_camera.h"
+#include "img_converters.h"
 #include "base64.hpp"
+#include <Preferences.h>
 
 uint8_t* jpegCopy = nullptr;
 size_t jpegLen = 0;
+
+// Current settings, applied at every init (the camera is re-initialized for
+// each capture, so changing these takes effect from the next capture).
+static int g_aecValue = CAMERA_AEC_VALUE;
+static int g_agcGain = CAMERA_AGC_GAIN;
+static int g_wbMode = CAMERA_WB_MODE;
+static int g_brightness = CAMERA_BRIGHTNESS;
+static float g_roiRadius = ANALYSIS_ROI_RADIUS_FRACTION;
+static float g_roiX = CAMERA_ROI_X;
+static float g_roiY = CAMERA_ROI_Y;
+
+static const char* PREFS_NAMESPACE = "camera";
+
+static void resetCameraSettingsToDefaults() {
+    g_aecValue = CAMERA_AEC_VALUE;
+    g_agcGain = CAMERA_AGC_GAIN;
+    g_wbMode = CAMERA_WB_MODE;
+    g_brightness = CAMERA_BRIGHTNESS;
+    g_roiRadius = ANALYSIS_ROI_RADIUS_FRACTION;
+    g_roiX = CAMERA_ROI_X;
+    g_roiY = CAMERA_ROI_Y;
+}
+
+void loadCameraSettings() {
+    Preferences prefs;
+    if (!prefs.begin(PREFS_NAMESPACE, true)) {
+        return;  // nothing saved yet -- keep the defines
+    }
+    g_aecValue = prefs.getInt("aec", g_aecValue);
+    g_agcGain = prefs.getInt("gain", g_agcGain);
+    g_wbMode = prefs.getInt("wb", g_wbMode);
+    g_brightness = prefs.getInt("bright", g_brightness);
+    g_roiRadius = prefs.getFloat("roi", g_roiRadius);
+    g_roiX = prefs.getFloat("roix", g_roiX);
+    g_roiY = prefs.getFloat("roiy", g_roiY);
+    prefs.end();
+}
+
+static bool saveCameraSettings() {
+    Preferences prefs;
+    if (!prefs.begin(PREFS_NAMESPACE, false)) {
+        return false;
+    }
+    bool ok = prefs.putInt("aec", g_aecValue) && prefs.putInt("gain", g_agcGain) &&
+              prefs.putInt("wb", g_wbMode) && prefs.putInt("bright", g_brightness) &&
+              prefs.putFloat("roi", g_roiRadius) && prefs.putFloat("roix", g_roiX) &&
+              prefs.putFloat("roiy", g_roiY);
+    prefs.end();
+    return ok;
+}
+
+static bool clearSavedCameraSettings() {
+    Preferences prefs;
+    if (!prefs.begin(PREFS_NAMESPACE, false)) {
+        return false;
+    }
+    bool ok = prefs.clear();
+    prefs.end();
+    return ok;
+}
+
+void printCameraSettings() {
+    // tools/capture_photo.py parses this line (as key=value pairs).
+    Serial.printf("Camera settings: exposure=%d gain=%d wb=%d brightness=%d "
+                  "roi=%.3f roi_x=%.3f roi_y=%.3f\n",
+                  g_aecValue, g_agcGain, g_wbMode, g_brightness,
+                  g_roiRadius, g_roiX, g_roiY);
+}
+
+bool handleCameraSettingCommand(const String& cmd) {
+    if (cmd == "camera") {
+        printCameraSettings();
+        return true;
+    }
+    if (cmd == "save") {
+        Serial.println(saveCameraSettings() ? "Camera settings saved (kept after reboot)."
+                                            : "Saving camera settings failed.");
+        printCameraSettings();
+        return true;
+    }
+    if (cmd == "defaults") {
+        bool ok = clearSavedCameraSettings();
+        resetCameraSettingsToDefaults();
+        Serial.println(ok ? "Saved camera settings cleared; back to the firmware defaults."
+                          : "Clearing saved settings failed; defaults applied until reboot.");
+        printCameraSettings();
+        return true;
+    }
+    if (!cmd.startsWith("set ")) {
+        return false;
+    }
+    int space = cmd.indexOf(' ', 4);
+    if (space < 0) {
+        Serial.println("Usage: set <exposure|gain|wb|brightness|roi|roi_x|roi_y> <value>");
+        return true;
+    }
+    String name = cmd.substring(4, space);
+    String value = cmd.substring(space + 1);
+    if (name == "exposure") {
+        g_aecValue = constrain(value.toInt(), 0, 1200);
+    } else if (name == "gain") {
+        g_agcGain = constrain(value.toInt(), 0, 30);
+    } else if (name == "wb") {
+        g_wbMode = constrain(value.toInt(), 0, 4);
+    } else if (name == "brightness") {
+        g_brightness = constrain(value.toInt(), -2, 2);
+    } else if (name == "roi") {
+        g_roiRadius = constrain(value.toFloat(), 0.02f, 0.5f);
+    } else if (name == "roi_x") {
+        g_roiX = constrain(value.toFloat(), -0.5f, 0.5f);
+    } else if (name == "roi_y") {
+        g_roiY = constrain(value.toFloat(), -0.5f, 0.5f);
+    } else {
+        Serial.println("Unknown setting. Use exposure, gain, wb, brightness, roi, roi_x or roi_y.");
+        return true;
+    }
+    printCameraSettings();
+    return true;
+}
 
 void capturePhotoToRAM() {
     if (jpegCopy) {
@@ -41,20 +162,25 @@ void capturePhotoToRAM() {
 }
 
 
+static void sendJpegBase64(const uint8_t* jpeg, size_t len);
+
 void sendPhotoBase64() {
     if (!jpegCopy || jpegLen == 0) {
         Serial.println("Error: No image in RAM");
         return;
     }
+    sendJpegBase64(jpegCopy, jpegLen);
+}
 
-    unsigned int base64Len = encode_base64_length(jpegLen);
+static void sendJpegBase64(const uint8_t* jpeg, size_t len) {
+    unsigned int base64Len = encode_base64_length(len);
     unsigned char* base64Buf = (unsigned char*)malloc(base64Len + 1);
     if (!base64Buf) {
         Serial.println("Error: Couldn't allocate Base64 buffer");
         return;
     }
 
-    encode_base64(jpegCopy, jpegLen, base64Buf);
+    encode_base64((unsigned char*)jpeg, len, base64Buf);
     base64Buf[base64Len] = '\0';
 
     Serial.println("===IMAGE_START===");
@@ -124,16 +250,16 @@ static bool initCameraWithFormat(pixformat_t format) {
     // in from the light pipe, not the diffused-through-tissue signal -- and
     // is expected/acceptable since only the center of the frame is used.
     s->set_exposure_ctrl(s, 0);   // disable AEC
-    s->set_aec_value(s, 300);     // fixed exposure -- reverted back to the pre-adjustment value;
-                                  // sits a bit below the ~500+ clamp ceiling (which plateaus
-                                  // around R~171-177) to leave headroom while still reading
-                                  // bright enough.
+    s->set_aec_value(s, g_aecValue);  // fixed exposure (default CAMERA_AEC_VALUE 300) -- sits a
+                                  // bit below the ~500+ clamp ceiling (which plateaus around
+                                  // R~171-177) to leave headroom while still reading bright enough.
     s->set_gain_ctrl(s, 0);       // disable AGC
-    s->set_agc_gain(s, 0);        // minimum gain -- confirmed clipping-free with updated hardware
+    s->set_agc_gain(s, g_agcGain);  // default 0, minimum gain -- confirmed clipping-free with updated hardware
     s->set_whitebal(s, 0);        // disable AWB
-    s->set_wb_mode(s, 2);         // fixed WB preset (2=Cloudy) -- has the highest R/G gain ratio of
-                                  // the 4 fixed presets (1.554 vs 1.446), biasing more toward red
-                                  // relative to green (Sunny read too orange).
+    s->set_wb_mode(s, g_wbMode);  // fixed WB preset (default 2=Cloudy) -- has the highest R/G gain
+                                  // ratio of the 4 fixed presets (1.554 vs 1.446), biasing more
+                                  // toward red relative to green (Sunny read too orange).
+    s->set_brightness(s, g_brightness);  // default 0
 
     return true;
 }
@@ -163,8 +289,10 @@ static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
         return result;
     }
 
-    int cx = fb->width / 2;
-    int cy = fb->height / 2;
+    // Same geometry as tools/capture_photo.py's draw_guides(), so the circle
+    // drawn on the debug image is the region averaged here.
+    int cx = (int)(fb->width / 2 + g_roiX * fb->width);
+    int cy = (int)(fb->height / 2 + g_roiY * fb->height);
     int minDim = (fb->width < fb->height) ? fb->width : fb->height;
     int radius = (int)(minDim * radiusFraction);
     int radiusSq = radius * radius;
@@ -218,9 +346,17 @@ static RgbAverage analyzeCenterColor(camera_fb_t* fb, float radiusFraction) {
     return result;
 }
 
-RgbAverage captureAndAnalyzeCenterColor(float radiusFraction) {
-    RgbAverage result = {0, 0, 0, 0, 255, 0, 255, 0, 255, 0};
+void printAnalysis(const RgbAverage& avg) {
+    Serial.printf(
+        "Center RGB: R=%.1f (min=%u max=%u) G=%.1f (min=%u max=%u) "
+        "B=%.1f (min=%u max=%u) (n=%u px)\n",
+        avg.r, avg.rMin, avg.rMax,
+        avg.g, avg.gMin, avg.gMax,
+        avg.b, avg.bMin, avg.bMax,
+        avg.sampleCount);
+}
 
+camera_fb_t* grabAnalysisFrame() {
     // Discard the first frame, same as capturePhotoToRAM(), so the sensor
     // has settled after a fresh init before the frame actually measured.
     camera_fb_t* temp = esp_camera_fb_get();
@@ -232,10 +368,32 @@ RgbAverage captureAndAnalyzeCenterColor(float radiusFraction) {
     camera_fb_t* fb = esp_camera_fb_get();
     if (!fb) {
         Serial.println("Failed to capture analysis frame");
+    }
+    return fb;
+}
+
+RgbAverage analyzeFrame(camera_fb_t* fb) {
+    return analyzeCenterColor(fb, g_roiRadius);
+}
+
+void sendFrameAsJpeg(camera_fb_t* fb) {
+    uint8_t* jpeg = nullptr;
+    size_t len = 0;
+    if (!fb || !frame2jpg(fb, 85, &jpeg, &len)) {
+        Serial.println("Error: couldn't convert the analysis frame to JPEG");
+        return;
+    }
+    sendJpegBase64(jpeg, len);
+    free(jpeg);
+}
+
+RgbAverage captureAndAnalyzeCenterColor() {
+    RgbAverage result = {0, 0, 0, 0, 255, 0, 255, 0, 255, 0};
+    camera_fb_t* fb = grabAnalysisFrame();
+    if (!fb) {
         return result;
     }
-
-    result = analyzeCenterColor(fb, radiusFraction);
+    result = analyzeFrame(fb);
     esp_camera_fb_return(fb);
     return result;
 }
