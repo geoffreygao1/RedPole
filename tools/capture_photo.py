@@ -646,7 +646,7 @@ class CameraViewer:
         panel.pack(fill="x")
         self.swatches = {}
         for col, (key, title) in enumerate((("raw", "Measured average"),
-                                            ("strip", "Strip color"))):
+                                            ("strip", "Bulb color (approx.)"))):
             tk.Label(panel, text=title, bg=BG, fg=FG).grid(row=0, column=col, sticky="w", padx=(0, 12))
             box = tk.Frame(panel, width=170, height=90, bg="#222",
                            highlightthickness=1, highlightbackground="#555")
@@ -865,8 +865,8 @@ class CameraViewer:
         source = f"frame {self.frames} ({self.last_source})" if self.last_source else "last capture"
         self.circle_text.set(f"Inside the circle, {detail['n']} px, {source}:\n"
                              + "   ".join(parts)
-                             + f"\nStrip = hue shift {FIRMWARE_HUE_SHIFT_TOWARD_RED} toward red, "
-                               "then R scaled to 255")
+                             + f"\nBulb = hue shift {FIRMWARE_HUE_SHIFT_TOWARD_RED} toward red; "
+                               "the bulb can't show every color")
 
     def _schedule_live_frame(self):
         if not self.live or self.live_next_pending:

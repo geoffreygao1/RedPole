@@ -33,9 +33,10 @@ Capture/Live send `w` by default ("Measured frame": the very RGB565 frame
 the color is averaged from, sent back as a JPEG, plus its analysis), or
 `v` ("Camera JPEG": the camera's own JPEG, a separate frame through a
 different pipeline that can look brighter/clipped compared with what's
-measured). Neither touches the strip. The color boxes show the measured average inside the analysis
-circle and the color the strip would get (hue shift 0.6 toward red, R
-scaled to 255), with per-channel min/max and a CLIP flag.
+measured). Neither touches the Hue bulb. The color boxes show the
+measured average inside the analysis circle and the color sent to the bulb
+(hue shift 0.6 toward red; approximate, since the bulb can't show every
+color), with per-channel min/max and a CLIP flag.
 
 The camera settings sliders (exposure, gain, brightness, white balance, and
 the analysis circle's size and X/Y position) send `set <name> <value>` to
