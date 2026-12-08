@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the Hue-over-Bluetooth code on `hue-bridge` with a module that has the ESP32 send color/brightness/fade requests to the user's Hue Bridge over Wi-Fi, with all setup done over serial.
+**Goal:** Replace the Hue-over-Bluetooth code on `hue-bridge` with a module that has the ESP32 send color/brightness/fade requests, over Wi-Fi, to up to 8 selected lights on the user's Hue Bridge (same color on every light for now, with a seam for per-light differences), with all setup done over serial.
 
 **Architecture:** Four small modules under `src/`: `hue_logic` (pure functions, no Arduino/network), `hue_settings` (flash storage), `hue_bridge` (Wi-Fi, HTTPS, fade state machine), `hue_commands` (serial `wifi`/`hue` commands). `main.cpp` keeps its capture flow and swaps the Hue calls. There is no host compiler on this machine, so the pure logic is tested by an **on-device self-test** (`hue selftest` over serial) and everything else by build plus hardware checks.
 
@@ -12,15 +12,16 @@
 
 ## Global Constraints
 
-- Branch `hue-bridge` (from `origin/hue-ble`). Bulb is already on the bridge; bridge is `192.168.0.100`.
+- Branch `hue-bridge` (from `origin/hue-ble`). Two bulbs are already on the bridge (more may follow); bridge is `192.168.0.100`. `HUE_MAX_LIGHTS` is 8.
 - API v2 only, HTTPS 443, header `hue-application-key`. TLS: `WiFiClientSecure::setInsecure()` (known gap in the spec).
 - Pair: `POST /api` body `{"devicetype":"redpole#esp32","generateclientkey":true}`; answer `[{"success":{"username":"<key>"}}]`, or `error` with `type` 101 until the link button is pressed.
 - Control: `PUT /clip/v2/resource/light/<id>`; body keys in this order: `color`, `dimming`, `on`, `dynamics`, e.g. `{"color":{"xy":{"x":0.7350,"y":0.2650}},"dimming":{"brightness":30.0},"on":{"on":true},"dynamics":{"duration":1500}}`. Success is HTTP 200 and `"errors":[]`.
 - Brightness 30.0 (percent) on every color/white request. Defaults in code: `HUE_FADE_TOTAL_MS 3000`, `HUE_REQUEST_TIMEOUT_MS 3000`, `HUE_FAILURE_BACKOFF_MS 5000`.
 - Fade route: waypoint `rgb(255,150,20)` (xy 0.5849, 0.3950); two legs only if the target is farther from white (xy 0.3127, 0.3290) than the waypoint by more than 0.02; leg 1 = total/2, leg 2 = the rest.
 - Never block the button/LED/camera path: every network call has a 3 s timeout; after a failure Hue calls return at once for 5 s; Wi-Fi uses auto-reconnect and no boot-time wait. The release ISR and `ledOff()` are untouched.
+- Several lights: one capture event sends one request per saved light, back-to-back (leg 1 to all, later leg 2 to all); each light's color is `hueCommandForLight(index, r, g, b)` (identity for now). A *network* failure starts the 5 s backoff and skips the rest of the burst; a *per-light* error (HTTP 200 with non-empty `errors`) is only logged and the other lights still get theirs.
 - The serial loop lowercases lines; `wifi`/`hue` commands must be parsed from the original-case line. Secrets are never printed in full.
-- NVS namespace `hue`; keys `ssid`, `pass`, `ip`, `key`, `light`, `lname`.
+- NVS namespace `hue`; keys `ssid`, `pass`, `ip`, `key`, `count`, and per light `lid0`..`lid7` (id) and `lname0`..`lname7` (name).
 - Before every flash or hardware test, tell the user ("Heads up: ...") and wait for a go-ahead. Flash command: `~/.platformio/penv/Scripts/pio.exe run -e seeed_xiao_esp32s3 -t upload --upload-port <COM>` (last used COM3; confirm). Close any program holding the port first.
 - Build check: `~/.platformio/penv/Scripts/pio.exe run -e seeed_xiao_esp32s3` ends in `SUCCESS`.
 
@@ -28,10 +29,10 @@
 
 Each line below has its check in the task named in brackets.
 1. A Wi-Fi password with capitals, symbols or spaces, or an over-long SSID/password, must be stored exactly or rejected, never corrupted or overflowed. [Task 1 self-test; Task 2 hardware]
-2. Pressing the button again mid-fade must cancel the pending second leg so it can't repaint the bulb after the new white. [Task 5]
-3. A wrong bridge IP or Wi-Fi off at press time: the capture still completes with the LED off, and the Hue calls cost no more than the 3 s timeout, then nothing for 5 s. [Task 4, Task 7]
-4. Not paired / no light chosen: calls are skipped with a clear one-line message, no crash. [Task 4]
-5. Reboot keeps settings; `hue forget` clears the key and light but not the Wi-Fi. [Task 2, Task 3]
+2. Pressing the button again mid-fade must cancel the pending second leg so it can't repaint any bulb after the new white. [Task 5]
+3. A wrong bridge IP or Wi-Fi off at press time: the capture still completes with the LED off, and the Hue calls cost one 3 s timeout in total (not one per light), then nothing for 5 s; one unreachable bulb never stops the others. [Task 4, Task 7]
+4. Not paired / no light saved: calls are skipped with a clear one-line message, no crash. [Task 4]
+5. Reboot keeps settings (key and the whole light list); `hue forget` clears the key and the light list but not the Wi-Fi. [Task 2, Task 3]
 
 ---
 
@@ -78,10 +79,10 @@ Each line below has its check in the task named in brackets.
 **Interfaces:**
 - Consumes: `hueParseWifiLine`, `hueMaskSecret`, `hueRunSelfTest` (Task 1).
 - Produces:
-  - `struct HueSettings { char ssid[33]; char pass[64]; char bridgeIp[16]; char appKey[64]; char lightId[40]; char lightName[40]; };`
+  - `#define HUE_MAX_LIGHTS 8`; `struct HueLight { char id[40]; char name[40]; };` `struct HueSettings { char ssid[33]; char pass[64]; char bridgeIp[16]; char appKey[64]; int lightCount; HueLight lights[HUE_MAX_LIGHTS]; };`
   - `void hueLoadSettings(HueSettings* out);` `bool hueSaveSettings(const HueSettings& s);` (namespace `hue`, keys per Global Constraints)
-  - `bool handleHueCommand(const String& originalLine);` true if the line was a `wifi ...` or `hue ...` command (matched case-insensitively, arguments in original case). Handles `wifi <ssid> <password>` (save, then `WiFi.begin` and wait up to 15 s, print the IP or the failure), `hue ip <addr>`, `hue status`, `hue forget`, `hue selftest`. `hue pair`, `hue lights`, `hue use` are added in Task 3.
-- `hue status` prints: Wi-Fi state and IP, SSID (plain), password masked, bridge IP, key masked, chosen light name/id, free heap.
+  - `bool handleHueCommand(const String& originalLine);` true if the line was a `wifi ...` or `hue ...` command (matched case-insensitively, arguments in original case). Handles `wifi <ssid> <password>` (save, then `WiFi.begin` and wait up to 15 s, print the IP or the failure), `hue ip <addr>`, `hue status`, `hue forget`, `hue selftest`. `hue pair`, `hue lights`, `hue add`, `hue remove` are added in Task 3.
+- `hue status` prints: Wi-Fi state and IP, SSID (plain), password masked, bridge IP, key masked, the saved lights numbered from 1 (name and id), free heap. `hue forget` clears the key and the light list, not the Wi-Fi.
 
 - [ ] **Step 1: Implement** the files above; `main.cpp` loop becomes `String raw = Serial.readStringUntil('\n'); raw.trim(); String cmd = raw; cmd.toLowerCase();` and tries `handleHueCommand(raw)` before the existing chain; remove the Task 1 `hue selftest` hook (now handled in `hue_commands`).
 - [ ] **Step 2: Build.** Expected `SUCCESS`.
@@ -92,7 +93,7 @@ Each line below has its check in the task named in brackets.
 
 **Files:**
 - Create: `src/hue_bridge.h/.cpp`
-- Modify: `src/hue_commands.cpp` (add `hue pair`, `hue lights`, `hue use`), `platformio.ini` (add `bblanchon/ArduinoJson@^7.0.0`)
+- Modify: `src/hue_commands.cpp` (add `hue pair`, `hue lights`, `hue add`, `hue remove`), `platformio.ini` (add `bblanchon/ArduinoJson@^7.0.0`)
 
 **Interfaces:**
 - Consumes: `HueSettings`, `hueLoadSettings/hueSaveSettings` (Task 2).
@@ -101,31 +102,33 @@ Each line below has its check in the task named in brackets.
   - `bool hueWifiUp();`
   - `int hueRequest(const char* method, const char* path, const char* body, String* responseOut, bool useKey = true);` one HTTPS request to the saved bridge IP with the 3 s connect/response timeouts, kept alive between calls; returns the HTTP status or -1 on failure; logs `[hue] <METHOD> <path> -> <status> in <ms> ms`.
   - `const HueSettings& hueSettings();` `void hueUpdateSettings(const HueSettings& s);` (saves too).
-- `hue pair`: if no saved IP, find one with `MDNS.queryService("hue","tcp")` (print what was found; if none, tell the user to run `hue ip <addr>`); then poll `POST /api` every 2 s for up to 60 s, printing "press the link button" until `success`, then save the key. `hue lights` prints `n. <name> id=<id> on=<..> brightness=<..>%` from `GET /clip/v2/resource/light` (parse `data[]` with ArduinoJson). `hue use <n>` saves that light's id and name.
+- `hue pair`: if no saved IP, find one with `MDNS.queryService("hue","tcp")` (print what was found; if none, tell the user to run `hue ip <addr>`); then poll `POST /api` every 2 s for up to 60 s, printing "press the link button" until `success`, then save the key. `hue lights` prints `n. <name> id=<id> on=<..> brightness=<..>%` from `GET /clip/v2/resource/light` (parse `data[]` with ArduinoJson). `hue add <n>` appends light n of the last listing to the saved list (no duplicates, at most `HUE_MAX_LIGHTS`); `hue remove <n>` removes the n-th saved light (numbered as `hue status` shows them).
 
 - [ ] **Step 1: Implement** the above. `useKey=false` omits the key header (pairing).
 - [ ] **Step 2: Build.** Expected `SUCCESS`.
-- [ ] **Step 3: Hardware check (heads-up, flash).** `hue pair` and press the bridge link button: expect "paired". `hue lights` shows `Hue color lamp 1`. `hue use 1`; reset; `hue status` still shows the key (masked) and light.
+- [ ] **Step 3: Hardware check (heads-up, flash).** `hue pair` and press the bridge link button: expect "paired". `hue lights` shows both lamps. `hue add 1`, `hue add 2`; reset; `hue status` still shows the key (masked) and both lights; `hue remove 2` then `hue add 2` round-trips.
 - [ ] **Step 4: Memory spike (spec requirement).** Note `hue status` free heap. Run `v` (camera capture), then `hue lights` again, then `w`. Expected: captures and Hue requests both succeed and free heap stays well above zero. If a camera init fails or a Hue request returns -1 with an out-of-memory log, add `void hueCloseConnection();` to `hue_bridge.h` and call it before `initCameraAnalysis()` in the capture paths (reopen is automatic); otherwise add nothing.
 - [ ] **Step 5: Commit:** "Add Hue bridge HTTPS client, pairing, and light listing".
 
-### Task 4: Instant control, failure handling
+### Task 4: Per-light seam, instant control of all lights, failure handling
 
 **Files:**
-- Modify: `src/hue_bridge.h/.cpp`
+- Modify: `src/hue_logic.h/.cpp`, `src/hue_selftest.cpp` (the seam), `src/hue_bridge.h/.cpp`
 
 **Interfaces:**
 - Consumes: `hueRequest`, `hueSettings`, `HueState`/`hueBuildStateBody`, `hueRgbToXy`, `HUE_BRIGHTNESS_PERCENT` (Tasks 1-3).
 - Produces:
-  - `bool hueBridgeReady();` Wi-Fi up, key and light id saved, and not inside the failure backoff.
-  - `void hueSetWhite();` `void hueSetColor(uint8_t r, uint8_t g, uint8_t b);` `void hueSetOff();` each one `PUT` (white/color: color + 30.0 brightness + on; off: `on:false`), each calls `hueCancelFade()` first.
+  - (`hue_logic.h`) `struct HueRgb { uint8_t r, g, b; };` and `HueRgb hueCommandForLight(int lightIndex, uint8_t r, uint8_t g, uint8_t b);` the one place per-light behavior will go; today it returns the measured color for every index.
+  - `bool hueBridgeReady();` Wi-Fi up, key and at least one light saved, and not inside the failure backoff.
+  - `void hueSetWhite();` `void hueSetColor(uint8_t r, uint8_t g, uint8_t b);` `void hueSetOff();` each sends one `PUT` per saved light, back-to-back in saved order (white/color: color + 30.0 brightness + on, the color for light `i` being `hueCommandForLight(i, ...)`; off: `on:false`), and each calls `hueCancelFade()` first.
   - `void hueCancelFade();` (does nothing yet; Task 5 fills it in).
-  - A failed request (status -1, non-200, or `errors` not `[]`) logs one line and starts the 5 s backoff; while Wi-Fi is down, the backoff is running, or the key/light is missing, these calls return at once and print one short reason line at most once per backoff period.
+  - A *network* failure (status -1 or non-2xx) logs one line, starts the 5 s backoff, and skips the rest of that burst. A *per-light* error (HTTP 200 with `errors` not `[]`) is only logged; the other lights still get their request. While Wi-Fi is down, the backoff is running, or the key/lights are missing, these calls return at once and print one short reason line at most once per backoff period.
 
-- [ ] **Step 1: Implement.**
-- [ ] **Step 2: Build.** Expected `SUCCESS`.
-- [ ] **Step 3: Hardware check (heads-up, flash).** Temporarily map the existing `h` command to `hueSetColor(255,0,0)` and `o` to `hueSetOff()` in `main.cpp` (Task 6 finalizes): `h` turns the bulb red at 30%, `o` turns it off; the log shows each request time. Then `hue ip 192.168.0.250` (wrong address) and `h`: it returns within about 3 s with a failure line; a second `h` within 5 s returns instantly; `hue ip 192.168.0.100` restores it. `hue forget` then `h`: a "not paired" line, no crash.
-- [ ] **Step 4: Commit:** "Add instant Hue control with timeouts and backoff".
+- [ ] **Step 1: Seam test first.** Add `light_command_same` to `hue_selftest.cpp`: `hueCommandForLight(0, 255, 49, 36)` and `hueCommandForLight(1, 255, 49, 36)` both return (255, 49, 36). Build: expected compile **fails** (`hueCommandForLight` undeclared). Then declare and implement it (identity) in `hue_logic.h/.cpp`; build `SUCCESS`. It runs at the next flash with the rest of the self-test: `hue selftest` must print all `PASS`.
+- [ ] **Step 2: Implement** the control functions above.
+- [ ] **Step 3: Build.** Expected `SUCCESS`.
+- [ ] **Step 4: Hardware check (heads-up, flash).** `hue selftest` is all `PASS` including `light_command_same`. Temporarily map the existing `h` command to `hueSetColor(255,0,0)` and `o` to `hueSetOff()` in `main.cpp` (Task 6 finalizes): `h` turns both bulbs red at 30%, `o` turns both off; the log shows each request time. Then `hue ip 192.168.0.250` (wrong address) and `h`: it returns within about 3 s in total with one failure line (not one per light); a second `h` within 5 s returns instantly; `hue ip 192.168.0.100` restores it. `hue forget` then `h`: a "not paired" line, no crash.
+- [ ] **Step 5: Commit:** "Add per-light seam and instant control of all lights with timeouts and backoff".
 
 ### Task 5: Two-leg fade
 
@@ -134,11 +137,11 @@ Each line below has its check in the task named in brackets.
 
 **Interfaces:**
 - Consumes: `huePlanFade`, `HueFadePlan`, `hueBuildStateBody` (Task 1), the control plumbing (Task 4).
-- Produces: `#define HUE_FADE_TOTAL_MS 3000` in `hue_bridge.h`; `void hueFadeTo(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs);` plans the fade, sends leg 1 now (to the waypoint if `twoLegs`, else to the target) with `dynamics.duration = leg1Ms`, and records leg 2; `void hueBridgeTick();` sends leg 2 (the target, `duration = leg2Ms`) once `leg1Ms` has elapsed since leg 1 was sent; `hueCancelFade()` now clears a pending leg 2, and `hueSetWhite/Color/Off` already call it.
+- Produces: `#define HUE_FADE_TOTAL_MS 3000` in `hue_bridge.h`; `void hueFadeTo(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs);` for each saved light `i`, plans a fade from `hueCommandForLight(i, r, g, b)` with `huePlanFade`, sends **leg 1 to every light now, back-to-back** (to the waypoint if that light's plan is `twoLegs`, else to its target) with `dynamics.duration = leg1Ms`, and records each light's leg 2; `void hueBridgeTick();` sends **leg 2 to every light in one burst** (each light's target, `duration = leg2Ms`) once `leg1Ms` has elapsed since leg 1 was sent; `hueCancelFade()` now clears a pending leg 2 for all lights, and `hueSetWhite/Color/Off` already call it.
 
-- [ ] **Step 1: Implement** (state: `pending`, `sendLeg2AtMs`, target RGB, `leg2Ms`; use `millis()` arithmetic that survives rollover).
+- [ ] **Step 1: Implement** (state: `pending`, `sendLeg2AtMs`, and per light its target RGB and `leg2Ms`, sized `HUE_MAX_LIGHTS`; use `millis()` arithmetic that survives rollover).
 - [ ] **Step 2: Build.** Expected `SUCCESS`.
-- [ ] **Step 3: Hardware check (heads-up, flash).** Temporarily add a serial command `fade` calling `hueFadeTo(255,49,36,HUE_FADE_TOTAL_MS)`. From white: expect leg 1 to orange then leg 2 to red-orange, two request log lines about 1.5 s apart. Send `fade` then `h` within 1 s: expect no second `fade` leg afterwards (the pending leg was cancelled).
+- [ ] **Step 3: Hardware check (heads-up, flash).** Temporarily add a serial command `fade` calling `hueFadeTo(255,49,36,HUE_FADE_TOTAL_MS)`. From white, both bulbs: expect leg 1 to orange then leg 2 to red-orange on **both**, changing together by eye; the log shows the per-light request times, so note the time between the first and last request of a burst (the sync spread). Send `fade` then `h` within 1 s: expect no second leg on either bulb afterwards (the pending leg was cancelled).
 - [ ] **Step 4: Commit:** "Add two-leg Hue fade with a non-blocking second leg".
 
 ### Task 6: Integrate into main.cpp and remove Bluetooth
@@ -150,9 +153,9 @@ Each line below has its check in the task named in brackets.
 **Interfaces:**
 - Consumes: `initHueBridge`, `hueBridgeTick`, `hueSetWhite`, `hueSetOff`, `hueSetColor`, `hueFadeTo`, `HUE_FADE_TOTAL_MS`, `handleHueCommand`.
 
-- [ ] **Step 1: Edit `main.cpp`.** Remove `#include "ble_handler.h"`, `HUE_BULB_ADDRESS`, `HUE_FADE_DURATION_MS`, `BLE_SCAN_DURATION_SEC`, `initBle()`, `warmUpHueConnection(...)`, and the `b`/`d` commands; add `#include "hue_bridge.h"`, `#include "hue_commands.h"`. `setHueBulbWhite(...)` -> `hueSetWhite()` (still called before `ledOn()`); both `setHueBulbPower(...,false)` -> `hueSetOff()`; the final fade -> `hueFadeTo(bulbR, bulbG, bulbB, HUE_FADE_TOTAL_MS)`; `h`/`t` -> `hueSetColor(255,0,0)`; `o` -> `hueSetOff()`; remove the Task 4/5 temporary commands. `setup()` calls `initHueBridge()` after the hardware inits; `loop()` calls `hueBridgeTick()` every iteration. Update the banner: list `wifi`, `hue pair|lights|use|ip|status|forget|selftest`, `h`, `o`.
+- [ ] **Step 1: Edit `main.cpp`.** Remove `#include "ble_handler.h"`, `HUE_BULB_ADDRESS`, `HUE_FADE_DURATION_MS`, `BLE_SCAN_DURATION_SEC`, `initBle()`, `warmUpHueConnection(...)`, and the `b`/`d` commands; add `#include "hue_bridge.h"`, `#include "hue_commands.h"`. `setHueBulbWhite(...)` -> `hueSetWhite()` (still called before `ledOn()`); both `setHueBulbPower(...,false)` -> `hueSetOff()`; the final fade -> `hueFadeTo(bulbR, bulbG, bulbB, HUE_FADE_TOTAL_MS)`; `h`/`t` -> `hueSetColor(255,0,0)`; `o` -> `hueSetOff()`; remove the Task 4/5 temporary commands. `setup()` calls `initHueBridge()` after the hardware inits; `loop()` calls `hueBridgeTick()` every iteration. Update the banner: list `wifi`, `hue pair|lights|add|remove|ip|status|forget|selftest`, `h`, `o`.
 - [ ] **Step 2: `platformio.ini`:** remove `h2zero/NimBLE-Arduino@^1.4.0`. `git rm src/ble_handler.h src/ble_handler.cpp`.
-- [ ] **Step 3: `tools/README.md`:** add a short "Hue Bridge from the board" section: the setup command sequence (`wifi`, `hue pair`, `hue lights`, `hue use 1`) and a note that nothing secret is committed.
+- [ ] **Step 3: `tools/README.md`:** add a short "Hue Bridge from the board" section: the setup command sequence (`wifi`, `hue pair`, `hue lights`, `hue add 1`, `hue add 2`) and a note that nothing secret is committed.
 - [ ] **Step 4: Build.** Expected `SUCCESS`, and `grep -ri "NimBLE\|ble_handler" src platformio.ini` prints nothing.
 - [ ] **Step 5: Commit:** "Switch the capture flow to the Hue Bridge; remove Bluetooth".
 
@@ -161,9 +164,9 @@ Each line below has its check in the task named in brackets.
 **Files:** none unless a fix is needed.
 
 - [ ] **Step 1: Flash (heads-up).** Confirm settings survive: `hue status`.
-- [ ] **Step 2: Full capture.** Hold the button through a capture: bulb goes white, then the illumination LED comes on, then LED off, then the bulb fades white -> orange -> red-orange over about 3 s. Log shows bridge request times; note the typical white-request time (spec: revisit blocking calls if it is above about 150 ms).
+- [ ] **Step 2: Full capture.** Hold the button through a capture: bulb goes white, then the illumination LED comes on, then LED off, then both bulbs fade white -> orange -> red-orange together over about 3 s. Log shows bridge request times per light and the spread across a burst; note the typical white-request time (spec: revisit blocking calls if it is above about 150 ms).
 - [ ] **Step 3: Cancel.** Tap and release early: the illumination LED is off at once, the bulb turns off, "Cancelled" prints.
 - [ ] **Step 4: Press during a fade.** Press again 1 s into a fade: the bulb goes white and no stale second leg repaints it.
 - [ ] **Step 5: Network failures.** `hue ip 192.168.0.250`, press the button: capture completes, LED off, no stall longer than about 3 s, next press within 5 s is not delayed. Restore the IP. Then turn the board's Wi-Fi off (unplug the router or use a wrong password via `wifi`) and repeat: same result.
-- [ ] **Step 6: Standalone.** Power from a wall adapter with no PC: a button capture still drives the bulb.
+- [ ] **Step 6: Standalone and one dead bulb.** Power from a wall adapter with no PC: a button capture still drives both bulbs. Then switch one bulb off at its wall switch (so it is unreachable) and capture: the other bulb still changes and the capture is not delayed.
 - [ ] **Step 7: Fix and commit** anything found; tune `HUE_FADE_TOTAL_MS` with the user by eye.

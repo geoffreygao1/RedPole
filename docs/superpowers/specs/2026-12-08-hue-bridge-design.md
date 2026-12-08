@@ -15,7 +15,11 @@ The user did not say why beyond "I've purchased a bridge and would like to set
 that up with the light I currently have". Known pain with the Bluetooth path
 (from this project's history): the bulb accepts only one bonded controller,
 the link needs bonding workarounds, and a dropped link costs seconds to
-reconnect. Assumption (mine, not the user's): one bulb for now.
+reconnect. **Update (user, during the build):** there will be N lights, not
+one (a second is already on the bridge). The single signal from the camera
+system must be able to send *different*, *synced* commands to each connected
+light. For now every light shows the same color; different per-light
+behavior comes later, so the design leaves a seam for it.
 
 ## Goals
 
@@ -23,14 +27,22 @@ reconnect. Assumption (mine, not the user's): one bulb for now.
   illumination LED comes on, one frame is measured, the LED goes off, then the
   bulb fades to the hue-shifted measured color. A cancelled capture turns the
   bulb off.
-- One bulb, addressed by its v2 light id.
+- Up to `HUE_MAX_LIGHTS` (8) lights, each addressed by its v2 light id. One
+  capture drives all selected lights together: every request for an event is
+  sent back-to-back and each light fades on the bridge in parallel, so the
+  lights move in sync (offset only by the request time per light).
+- A single seam, `hueCommandForLight(index, r, g, b)`, decides what color a
+  given light shows for a measured color. Today it returns the measured color
+  for every light ("same color for now", the user's words).
 - First-time setup is done from the board over serial. No secret (Wi-Fi
   password, bridge key) is ever committed to the repo.
 - The board still works standalone, with no PC attached.
 
 ## Non-goals
 
-- Groups, rooms, scenes, or more than one bulb.
+- Groups, rooms, or scenes (each light is addressed on its own).
+- Defining the different per-light behaviors now; the user has not described
+  them yet. Roles/profiles are added when they do.
 - Hue Entertainment streaming, the event stream, the cloud/remote API.
 - Automatic bridge re-discovery after its IP changes (re-run pairing).
 - Certificate validation / pinning (a later upgrade; see TLS below).
@@ -154,10 +166,25 @@ Calls I made inside A (the user can overrule):
 **Module.** New `src/hue_bridge.h/.cpp`; `ble_handler.*` and the NimBLE
 dependency are removed. Same behaviors as the BLE module's calls: bulb to
 white, bulb to an RGB color, fade to an RGB color over a duration, bulb off.
-The target address argument goes away because the light id is in saved
-settings. RGB-to-xy conversion moves into this module (reuse the existing
-`rgbToXy`). Every color/white call sets brightness 30 (percent) alongside the
-color in the same request.
+Each call now applies to **every selected light**. The target address
+argument goes away because the lights are in saved settings. RGB-to-xy
+conversion moves into this module (reuse the existing `rgbToXy`). Every
+color/white call sets brightness 30 (percent) alongside the color in the same
+request.
+
+**Many lights.** The saved list holds up to 8 lights (id and name each). A
+capture event produces one request per light in a burst: leg 1 to every light,
+then, when due, leg 2 to every light. Each light's color comes from
+`hueCommandForLight(index, r, g, b)` (identity for now), so each light carries
+its own target and legs. A *network* failure (no answer, timeout, non-2xx)
+starts the 5 s backoff and the rest of the burst is skipped at once, so a dead
+bridge costs one 3 s timeout, not one per light. A *per-light* error (HTTP 200
+with a non-empty `errors`, e.g. a bulb that is unreachable) is only logged and
+the other lights still get their request. The bridge's recalled limit is about
+10 light commands per second; if bursts of several lights need pacing, the
+builder measures and spaces them. If the lights visibly drift apart in time,
+the next step is Entertainment streaming, which is built for synced lights;
+that is out of scope here.
 
 **Fade route (decided with the user).** After a capture, the fade to the
 measured color is two requests: first a `PUT` to a warm waypoint,
@@ -172,14 +199,16 @@ the target is already near the waypoint, or lies beyond it, a single direct
 request is fine; the builder picks the rule.
 
 **Saved settings (NVS, its own namespace, separate from the camera's):** Wi-Fi
-SSID and password, bridge IP, application key, light rid (and name, for
-display).
+SSID and password, bridge IP, application key, and the list of selected lights
+(count, then id and name for each, up to 8).
 
 **Serial commands (new):** `wifi <ssid> <password>` (save and connect),
 `hue pair` (find bridge, wait for the link button for a bounded time, save the
-key), `hue ip <addr>`, `hue lights` (list index, name, rid), `hue use <n>`
-(save the chosen light), `hue status`, `hue forget`. Existing test commands
-stay: `h`/`t` bulb red, `o` bulb off. The BLE commands `b` and `d` are removed.
+key), `hue ip <addr>`, `hue lights` (list index, name, rid; selected lights
+marked), `hue add <n>` and `hue remove <n>` (edit the selected list),
+`hue status`, `hue forget` (clears the key and the selected list, not the
+Wi-Fi). Existing test commands stay: `h`/`t` all lights red, `o` all lights
+off. The BLE commands `b` and `d` are removed.
 Secrets are never printed in full (mask the password and key).
 
 **Serial parsing.** The existing loop lowercases the whole line before
