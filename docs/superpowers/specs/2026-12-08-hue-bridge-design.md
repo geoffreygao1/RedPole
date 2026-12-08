@@ -202,6 +202,15 @@ request is fine; the builder picks the rule.
 SSID and password, bridge IP, application key, and the list of selected lights
 (count, then id and name for each, up to 8).
 
+**Optional private defaults (added at the user's suggestion).** A gitignored
+`src/hue_secrets.h` (template `src/hue_secrets.example.h`, committed) can define
+`HUE_DEFAULT_WIFI_SSID`, `HUE_DEFAULT_WIFI_PASS`, `HUE_DEFAULT_BRIDGE_IP` and
+`HUE_DEFAULT_APP_KEY`. They only fill fields that are still empty in flash, so
+a value saved over serial always wins, and a fresh or erased board joins the
+network with no typing. The file is optional (`__has_include`); the user
+creates it themselves, and the build works without it. Caveat: a key set there
+cannot be removed by `hue forget`.
+
 **Serial commands (new):** `wifi <ssid> <password>` (save and connect),
 `hue pair` (find bridge, wait for the link button for a bounded time, save the
 key), `hue ip <addr>`, `hue lights` (list index, name, rid; selected lights
@@ -209,7 +218,8 @@ marked), `hue add <n>` and `hue remove <n>` (edit the selected list),
 `hue status`, `hue forget` (clears the key and the selected list, not the
 Wi-Fi). Existing test commands stay: `h`/`t` all lights red, `o` all lights
 off. The BLE commands `b` and `d` are removed.
-Secrets are never printed in full (mask the password and key).
+Secrets are never printed, not even in part: the password and key show only as
+`(set)` or `(not set)`.
 
 **Serial parsing.** The existing loop lowercases the whole line before
 dispatching, which would corrupt an SSID or password. The `wifi` and `hue`

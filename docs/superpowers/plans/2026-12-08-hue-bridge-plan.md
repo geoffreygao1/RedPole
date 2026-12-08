@@ -51,7 +51,7 @@ Each line below has its check in the task named in brackets.
   - `struct HueFadePlan { bool twoLegs; uint8_t targetR, targetG, targetB; uint32_t leg1Ms, leg2Ms; };`
   - `HueFadePlan huePlanFade(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs);` single leg: `twoLegs=false`, `leg1Ms=totalMs`, `leg2Ms=0`.
   - `bool hueParseWifiLine(const char* rest, char* ssid, size_t ssidCap, char* pass, size_t passCap);` `rest` is the text after `wifi `: SSID is the first word, password is the rest (spaces kept), outer whitespace trimmed, case kept; false if either is missing or does not fit (SSID max 32 chars, password max 63).
-  - `void hueMaskSecret(const char* secret, char* out, size_t cap);` empty -> `(not set)`, up to 4 chars -> `***`, longer -> first 2 chars + `***`.
+  - `void hueMaskSecret(const char* secret, char* out, size_t cap);` empty -> `(not set)`, anything else -> `(set)`. Reveals no characters and no length (changed after a security review; see the ledger).
 - Produces (declared at the bottom of `hue_logic.h`, defined in `hue_selftest.cpp`, which includes Arduino): `void hueRunSelfTest();` prints `PASS <name>` / `FAIL <name>: <detail>` per case and a final `hue selftest: N/N passed`.
 
 - [ ] **Step 1: Write the self-test first.** In `hue_selftest.cpp`, one function per case, using a tiny `check(name, bool, detail)` helper. Cases and exact assertions:
@@ -63,7 +63,7 @@ Each line below has its check in the task named in brackets.
   - `fade_single_at_waypoint`: (255,150,20) is not `twoLegs`, `leg1Ms=3000`. `fade_single_near_white`: (250,240,235) is not `twoLegs`.
   - `wifi_basic`: `"Home pass"` -> ssid `Home`, pass `pass`. `wifi_spaces`: `"Home my pass phrase"` -> pass `my pass phrase`. `wifi_case_symbols`: `"MixedCase Pa$$W0rd!"` kept exactly. `wifi_trim`: `"  Net   pw  "` -> `Net`, `pw`.
   - `wifi_missing`: `"OnlyName"` and `""` return false. `wifi_too_long`: a 33-char SSID and a 64-char password each return false.
-  - `mask_empty` -> `(not set)`; `mask_short` (`"abc"`) -> `***`; `mask_long` (`"abcdefgh"`) -> `ab***`.
+  - `mask_empty` -> `(not set)`; `mask_set_short` (`"abc"`) and `mask_set_long` (`"abcdefgh"`) -> `(set)`; `mask_leaks_nothing`: masking `"supersecretpassword"` contains neither `su` nor `rd`.
 - [ ] **Step 2: Hook and fail.** In `main.cpp`, `#include "hue_logic.h"` and add `else if (cmd == "hue selftest") { hueRunSelfTest(); }` in `loop()`. Build. Expected: compile **fails** (`hue_logic.h` does not exist yet).
 - [ ] **Step 3: Implement `hue_logic.h/.cpp`** to the signatures above. `hueBuildStateBody` uses `snprintf` into the buffer in the fixed key order; `huePlanFade` compares `hypot(target - white)` to `hypot(waypoint - white)` in xy with the 0.02 margin.
 - [ ] **Step 4: Build.** Expected `SUCCESS`.
@@ -81,6 +81,7 @@ Each line below has its check in the task named in brackets.
 - Produces:
   - `#define HUE_MAX_LIGHTS 8`; `struct HueLight { char id[40]; char name[40]; };` `struct HueSettings { char ssid[33]; char pass[64]; char bridgeIp[16]; char appKey[64]; int lightCount; HueLight lights[HUE_MAX_LIGHTS]; };`
   - `void hueLoadSettings(HueSettings* out);` `bool hueSaveSettings(const HueSettings& s);` (namespace `hue`, keys per Global Constraints)
+  - `void hueApplyDefaults(HueSettings* s, const char* ssid, const char* pass, const char* ip, const char* key);` fills only empty fields; a default that doesn't fit is ignored. `hueLoadSettings` applies the optional private defaults `HUE_DEFAULT_WIFI_SSID`, `HUE_DEFAULT_WIFI_PASS`, `HUE_DEFAULT_BRIDGE_IP`, `HUE_DEFAULT_APP_KEY` from the gitignored `src/hue_secrets.h` (`__has_include`; committed template `src/hue_secrets.example.h`). Self-test cases: `defaults_fill_empty`, `defaults_keep_saved`, `defaults_empty_ignored`, `defaults_too_long_ignored`.
   - `bool handleHueCommand(const String& originalLine);` true if the line was a `wifi ...` or `hue ...` command (matched case-insensitively, arguments in original case). Handles `wifi <ssid> <password>` (save, then `WiFi.begin` and wait up to 15 s, print the IP or the failure), `hue ip <addr>`, `hue status`, `hue forget`, `hue selftest`. `hue pair`, `hue lights`, `hue add`, `hue remove` are added in Task 3.
 - `hue status` prints: Wi-Fi state and IP, SSID (plain), password masked, bridge IP, key masked, the saved lights numbered from 1 (name and id), free heap. `hue forget` clears the key and the light list, not the Wi-Fi.
 

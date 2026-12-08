@@ -49,7 +49,7 @@ HueFadePlan huePlanFade(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs);
 // include the terminating NUL: 33 / 64 for 32-char SSIDs and 63-char passwords).
 bool hueParseWifiLine(const char* rest, char* ssid, size_t ssidCap, char* pass, size_t passCap);
 
-// "(not set)" for empty, "***" for up to 4 chars, otherwise the first 2 chars + "***".
+// "(not set)" for empty, "(set)" otherwise. Reveals nothing about the secret.
 void hueMaskSecret(const char* secret, char* out, size_t cap);
 
 // Defined in hue_selftest.cpp (which needs Arduino's Serial).

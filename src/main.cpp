@@ -4,7 +4,7 @@
 #include "led_handler.h"
 #include "ble_handler.h"
 #include "color_bias.h"
-#include "hue_logic.h"
+#include "hue_commands.h"
 
 // The Hue bulb (BLE, no bridge) shows the measured color. Its random BLE
 // address changes after a factory reset -- 'b' scans to find the new one.
@@ -200,17 +200,20 @@ void setup() {
 
 void loop() {
   if (Serial.available()) {
-    String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
+    // The original-case line is kept for the Hue setup commands: an SSID and
+    // password are case sensitive, so they can't come from the lowercased copy.
+    String raw = Serial.readStringUntil('\n');
+    raw.trim();
+    String cmd = raw;
     cmd.toLowerCase();
-    if (cmd == "c") {
+    if (handleHueCommand(raw)) {
+      // wifi / hue ... (handled)
+    } else if (cmd == "c") {
       runDebugCaptureWithIllumination();
     } else if (cmd == "a") {
       runFullCaptureWithIllumination(nullptr);
     } else if (cmd == "v") {
       runViewerCaptureWithIllumination();
-    } else if (cmd == "hue selftest") {
-      hueRunSelfTest();
     } else if (cmd == "w") {
       runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "h" || cmd == "t") {

@@ -127,12 +127,7 @@ bool hueParseWifiLine(const char* rest, char* ssid, size_t ssidCap, char* pass, 
 }
 
 void hueMaskSecret(const char* secret, char* out, size_t cap) {
-  size_t len = strlen(secret);
-  if (len == 0) {
-    snprintf(out, cap, "(not set)");
-  } else if (len <= 4) {
-    snprintf(out, cap, "***");
-  } else {
-    snprintf(out, cap, "%c%c***", secret[0], secret[1]);
-  }
+  // Never echo any part of the secret, not even its length: terminal output
+  // like `hue status` gets pasted into chats and screenshots.
+  snprintf(out, cap, secret[0] ? "(set)" : "(not set)");
 }

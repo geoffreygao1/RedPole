@@ -9,3 +9,4 @@ __pycache__/
 *.pyc
 .pytest_cache/
 tools/.hue_bridge.json
+src/hue_secrets.h

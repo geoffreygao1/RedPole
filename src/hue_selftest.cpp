@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 #include "hue_logic.h"
+#include "hue_settings.h"
 
 static int g_pass = 0;
 static int g_total = 0;
@@ -140,9 +141,92 @@ static void testMask() {
   hueMaskSecret("", out, sizeof(out));
   check("mask_empty", strcmp(out, "(not set)") == 0, out);
   hueMaskSecret("abc", out, sizeof(out));
-  check("mask_short", strcmp(out, "***") == 0, out);
+  check("mask_set_short", strcmp(out, "(set)") == 0, out);
   hueMaskSecret("abcdefgh", out, sizeof(out));
-  check("mask_long", strcmp(out, "ab***") == 0, out);
+  check("mask_set_long", strcmp(out, "(set)") == 0, out);
+  hueMaskSecret("supersecretpassword", out, sizeof(out));
+  check("mask_leaks_nothing", strstr(out, "su") == nullptr && strstr(out, "rd") == nullptr, out);
+}
+
+// The saved-light list (pure operations on HueSettings; no flash involved).
+static void testLights() {
+  HueSettings s;
+  hueSettingsClear(&s);
+
+  bool ok = hueSettingsAddLight(&s, "id-1", "Lamp 1");
+  check("lights_add", ok && s.lightCount == 1 && strcmp(s.lights[0].id, "id-1") == 0 &&
+                          strcmp(s.lights[0].name, "Lamp 1") == 0,
+        "one light stored with its id and name");
+
+  check("lights_duplicate", !hueSettingsAddLight(&s, "id-1", "Lamp 1 again") && s.lightCount == 1,
+        "the same id must not be added twice");
+
+  hueSettingsClear(&s);
+  bool allAdded = true;
+  for (int i = 0; i < HUE_MAX_LIGHTS; i++) {
+    char id[16];
+    snprintf(id, sizeof(id), "id-%d", i);
+    allAdded = allAdded && hueSettingsAddLight(&s, id, "L");
+  }
+  check("lights_max", allAdded && !hueSettingsAddLight(&s, "one-too-many", "L") &&
+                          s.lightCount == HUE_MAX_LIGHTS,
+        "eight lights fit, the ninth is refused");
+
+  hueSettingsClear(&s);
+  hueSettingsAddLight(&s, "a", "A");
+  hueSettingsAddLight(&s, "b", "B");
+  hueSettingsAddLight(&s, "c", "C");
+  ok = hueSettingsRemoveLight(&s, 0);
+  check("lights_remove_shifts", ok && s.lightCount == 2 && strcmp(s.lights[0].id, "b") == 0 &&
+                                    strcmp(s.lights[1].id, "c") == 0,
+        "removing the first light shifts the rest down");
+
+  check("lights_remove_range", !hueSettingsRemoveLight(&s, -1) && !hueSettingsRemoveLight(&s, 2) &&
+                                   s.lightCount == 2,
+        "out-of-range removal changes nothing");
+
+  char longId[41];
+  memset(longId, 'x', 40);
+  longId[40] = '\0';
+  hueSettingsClear(&s);
+  check("lights_long_id_rejected", !hueSettingsAddLight(&s, longId, "N") && s.lightCount == 0,
+        "an id that does not fit its buffer is refused");
+
+  char longName[80];
+  memset(longName, 'n', 79);
+  longName[79] = '\0';
+  ok = hueSettingsAddLight(&s, "ok-id", longName);
+  check("lights_long_name_truncated", ok && strlen(s.lights[0].name) == 39,
+        "a long name is cut to fit, not rejected");
+}
+
+// Build-time defaults (from the gitignored hue_secrets.h) fill only EMPTY fields.
+static void testDefaults() {
+  HueSettings s;
+  hueSettingsClear(&s);
+  hueApplyDefaults(&s, "Net", "pw", "192.168.0.100", "KEY");
+  check("defaults_fill_empty", strcmp(s.ssid, "Net") == 0 && strcmp(s.pass, "pw") == 0 &&
+                                   strcmp(s.bridgeIp, "192.168.0.100") == 0 && strcmp(s.appKey, "KEY") == 0,
+        "all four empty fields take the defaults");
+
+  hueSettingsClear(&s);
+  strcpy(s.ssid, "Saved");
+  hueApplyDefaults(&s, "Net", "pw", "192.168.0.100", "KEY");
+  check("defaults_keep_saved", strcmp(s.ssid, "Saved") == 0 && strcmp(s.pass, "pw") == 0,
+        "a saved value is never overwritten");
+
+  hueSettingsClear(&s);
+  hueApplyDefaults(&s, "", "", "", "");
+  check("defaults_empty_ignored", s.ssid[0] == 0 && s.pass[0] == 0 && s.bridgeIp[0] == 0 && s.appKey[0] == 0,
+        "empty defaults change nothing");
+
+  char longSsid[41];
+  memset(longSsid, 's', 40);
+  longSsid[40] = '\0';
+  hueSettingsClear(&s);
+  hueApplyDefaults(&s, longSsid, "pw", "", "");
+  check("defaults_too_long_ignored", s.ssid[0] == 0 && strcmp(s.pass, "pw") == 0,
+        "a default that doesn't fit is ignored, not truncated (a cut password would just fail)");
 }
 
 void hueRunSelfTest() {
@@ -153,5 +237,7 @@ void hueRunSelfTest() {
   testFade();
   testWifi();
   testMask();
+  testLights();
+  testDefaults();
   Serial.printf("hue selftest: %d/%d passed\n", g_pass, g_total);
 }
