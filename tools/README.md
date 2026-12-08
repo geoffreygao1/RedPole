@@ -72,3 +72,31 @@ The bridge address (default 192.168.0.100), application key, chosen light and
 the bridge's certificate fingerprint are saved in `tools/.hue_bridge.json`,
 which is gitignored: the key controls your lights, so never commit it. Tests:
 `pytest tools/test_hue_bridge.py -v`.
+
+## Hue Bridge from the board
+
+The board talks to the Hue Bridge itself over Wi-Fi (HTTPS, Hue v2 local API);
+no PC or Raspberry Pi is needed while it runs. On a capture it turns every
+saved light white, measures, then fades them white -> orange -> the measured
+color (`HUE_FADE_TOTAL_MS` in `src/hue_bridge.h`, 3 s). A release before the
+measurement turns the lights off. If the bridge can't be reached the capture
+still works; Hue calls just pause for 5 s after a failure.
+
+One-time setup over serial (115200 baud, e.g. the PlatformIO monitor):
+
+    wifi <ssid> <password>      saves the network and joins it (2.4 GHz only)
+    hue ip <bridge address>     or skip: 'hue pair' finds the bridge by mDNS
+    hue pair                    press the round link button on the bridge when asked
+    hue lights                  lists the bridge's lights, numbered
+    hue add 1                   saves a light (repeat per light, up to 8)
+    hue add 2
+
+Also: `wifi` (join with the saved network and show status), `wifi clear`,
+`hue remove <n>`, `hue status`, `hue forget` (drops the bridge key and the
+light list), `hue selftest` (runs the on-device logic tests). `h` turns the
+saved lights red and `o` turns them off, as a quick check.
+
+Everything is saved in the board's flash. Nothing secret is committed: `hue
+status` shows the password and bridge key only as "(set)". To skip typing the
+Wi-Fi login, copy `src/hue_secrets.example.h` to `src/hue_secrets.h` (git-ignored)
+and fill it in; those values are used only for fields not already saved.

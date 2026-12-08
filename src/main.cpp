@@ -2,16 +2,9 @@
 #include "camera_handler.h"
 #include "button_handler.h"
 #include "led_handler.h"
-#include "ble_handler.h"
 #include "color_bias.h"
 #include "hue_bridge.h"
 #include "hue_commands.h"
-
-// The Hue bulb (BLE, no bridge) shows the measured color. Its random BLE
-// address changes after a factory reset -- 'b' scans to find the new one.
-#define HUE_BULB_ADDRESS "d9:29:91:4d:12:89"
-#define HUE_FADE_DURATION_MS 300  // white -> measured color, in xy space (see ble_handler)
-#define BLE_SCAN_DURATION_SEC 10
 
 // loop() runs the Hue HTTPS calls, and a TLS handshake overflows the default
 // 8 KB loop-task stack (the board crashed in mbedtls_sha512_update during
@@ -100,18 +93,18 @@ void runAnalysisFrameCaptureWithIllumination() {
 }
 
 CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
-  // Bulb goes white *before* the illumination LED comes on: over the open
-  // BLE link it's a few quick writes, but if the link dropped it reconnects,
-  // which can take seconds (bounded by HUE_CONNECT_TIMEOUT_SEC) -- and that
-  // wait must never happen with the illumination LED on.
-  setHueBulbWhite(HUE_BULB_ADDRESS);
+  // The lights go white *before* the illumination LED comes on: these are
+  // network requests, and a dead bridge can cost a timeout (bounded by
+  // HUE_REQUEST_TIMEOUT_MS) -- that wait must never happen with the
+  // illumination LED on.
+  hueSetWhite();
   ledOn();
   if (checkStillActive && !checkStillActive()) {
     ledOff();
-    // A cancelled capture measured nothing -- leaving the bulb white would
-    // be misleading, so turn it off. (The illumination LED above is the
+    // A cancelled capture measured nothing -- leaving the lights white would
+    // be misleading, so turn them off. (The illumination LED above is the
     // safety-critical one and the ISR already cut it on release.)
-    setHueBulbPower(HUE_BULB_ADDRESS, false);
+    hueSetOff();
     Serial.println("Cancelled (released before capture)");
     return CAPTURE_CANCELLED;
   }
@@ -137,7 +130,7 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
       esp_camera_fb_return(fb);
     }
     deinitCamera();
-    setHueBulbPower(HUE_BULB_ADDRESS, false);  // see the comment on the identical call above
+    hueSetOff();  // see the comment on the identical call above
     Serial.println(fb ? "Cancelled (released before the color was measured)"
                       : "Cancelled (camera returned no frame)");
     return CAPTURE_CANCELLED;
@@ -156,8 +149,9 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   // preference -- the Serial output above stays the raw reading.
   uint8_t bulbR, bulbG, bulbB;
   applyColorBiasAndNormalize(avg.r, avg.g, avg.b, &bulbR, &bulbG, &bulbB);
-  // Gradual, not instant -- the bulb is white from setHueBulbWhite() above.
-  fadeHueBulbToColor(HUE_BULB_ADDRESS, bulbR, bulbG, bulbB, HUE_FADE_DURATION_MS);
+  // Gradual, not instant -- the lights are white from hueSetWhite() above.
+  // The second leg of the fade is sent from hueBridgeTick() in loop().
+  hueFadeTo(bulbR, bulbG, bulbB, HUE_FADE_TOTAL_MS);
 
   return CAPTURE_DONE;
 }
@@ -172,7 +166,6 @@ void setup() {
   loadCameraSettings();  // saved tuning, if any, so button captures use it standalone too
   triggerButton.begin();
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
-  initBle();
   initHueBridge();  // loads the Hue settings and starts joining Wi-Fi (never waits)
 
   // Bounded wait for a USB host, not unconditional -- lets a connected PC
@@ -188,17 +181,13 @@ void setup() {
   }
   delay(1000);
 
-  // Open the bulb link now (after the Serial wait, so its log is visible)
-  // rather than paying the ~1-2 s connect on the first button press. Every
-  // later Hue call reuses it, reconnecting only if it dropped.
-  warmUpHueConnection(HUE_BULB_ADDRESS);
-
   // Camera is left off until a capture is requested (see loop()) to avoid
   // continuously running/heating the sensor between shots.
   Serial.println("Ready. Send 'c' to capture, 'a' to analyze center color "
-                  "(also sets the Hue bulb white, then fades it to the "
-                  "measured color), 'h' to set the bulb red, 'o' to turn it off, "
-                  "'b' to scan for BLE devices, 'd' to list the bulb's services.");
+                  "(also sets the Hue lights white, then fades them to the "
+                  "measured color), 'h' to set the lights red, 'o' to turn them off.");
+  Serial.println("Hue setup: 'wifi', 'hue pair|lights|add|remove|ip|status|forget|selftest' "
+                 "(see tools/README.md).");
   Serial.println("Camera tuning: 'set exposure|gain|wb|brightness|roi|roi_x|roi_y <value>', "
                  "'camera' to print, 'save' to keep after reboot, 'defaults' to reset. "
                  "'v' = capture + color analysis without the bulb.");
@@ -224,15 +213,9 @@ void loop() {
     } else if (cmd == "w") {
       runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "h" || cmd == "t") {
-      hueSetColor(255, 0, 0);  // pure red on every saved light (temporary until Task 6)
-    } else if (cmd == "fade") {
-      hueFadeTo(255, 49, 36, HUE_FADE_TOTAL_MS);  // temporary until Task 6
+      hueSetColor(255, 0, 0);  // pure red on every saved light -- easy sanity check
     } else if (cmd == "o") {
-      hueSetOff();             // every saved light off (temporary until Task 6)
-    } else if (cmd == "b") {
-      scanForBleDevices(BLE_SCAN_DURATION_SEC);
-    } else if (cmd == "d") {
-      connectAndDiscoverServices(HUE_BULB_ADDRESS);
+      hueSetOff();
     } else {
       handleCameraSettingCommand(cmd);  // "set exposure 450", "camera", ...
     }
