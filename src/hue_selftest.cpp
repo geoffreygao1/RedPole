@@ -274,6 +274,27 @@ static void testParsers() {
                               hueParseLights("{\"data\":[{\"id\":\"x\"", lights, 4) == -1,
         "no data array, or truncated JSON, is -1");
   check("lights_capped", hueParseLights(LIGHTS_JSON, lights, 1) == 1, "stops at the buffer size");
+
+  HueListedLight odd[2];
+  int oddCount = hueParseLights(
+      "{\"data\":[{\"id\":\"ab\\r\\ncd/..\",\"metadata\":{\"name\":\"Red\\u001b[31m \\u30e9\\u30f3\\u30d7\"}}]}", odd, 2);
+  check("lights_sanitized", oddCount == 1 && strcmp(odd[0].id, "ab??cd???") == 0 &&
+                                strcmp(odd[0].name, "Red?[31m \xe3\x83\xa9\xe3\x83\xb3\xe3\x83\x97") == 0,
+        "control characters never reach the terminal; ids hold only letters, digits and '-'; UTF-8 names survive");
+
+  HueRgb first = hueCommandForLight(0, 255, 49, 36);
+  HueRgb second = hueCommandForLight(1, 255, 49, 36);
+  check("light_command_same", first.r == 255 && first.g == 49 && first.b == 36 && second.r == 255 &&
+                                  second.g == 49 && second.b == 36,
+        "every light gets the measured color for now");
+
+  check("response_ok", hueResponseOk("{\"data\":[{\"rid\":\"x\",\"rtype\":\"light\"}],\"errors\":[]}"),
+        "empty errors array is success");
+  check("response_light_error",
+        !hueResponseOk("{\"errors\":[{\"description\":\"device (light) is unreachable\"}]}"),
+        "a non-empty errors array is a per-light error");
+  check("response_unparseable", !hueResponseOk("") && !hueResponseOk("<html>") && !hueResponseOk("{\"data\":[]}"),
+        "empty, non-JSON, or no errors array is not success");
 }
 
 void hueRunSelfTest() {

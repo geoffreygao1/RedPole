@@ -186,7 +186,8 @@ static void cmdPair() {
       return;
     }
     if (result == HUE_PAIR_ERROR) {
-      Serial.printf("The bridge refused: %s\n", response.c_str());
+      // Not the raw answer: when it is an oversized *success*, it holds the new key.
+      Serial.printf("The bridge's answer to pairing wasn't usable (HTTP %d).\n", status);
       return;
     }
     delay(PAIR_POLL_MS);  // link button not pressed yet

@@ -224,9 +224,9 @@ void loop() {
     } else if (cmd == "w") {
       runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "h" || cmd == "t") {
-      setHueBulbColor(HUE_BULB_ADDRESS, 255, 0, 0);  // pure red -- easy sanity check
+      hueSetColor(255, 0, 0);  // pure red on every saved light (temporary until Task 6)
     } else if (cmd == "o") {
-      setHueBulbPower(HUE_BULB_ADDRESS, false);
+      hueSetOff();             // every saved light off (temporary until Task 6)
     } else if (cmd == "b") {
       scanForBleDevices(BLE_SCAN_DURATION_SEC);
     } else if (cmd == "d") {

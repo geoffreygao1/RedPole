@@ -66,8 +66,24 @@ struct HueListedLight {
   float brightness;  // percent; < 0 if the light has no dimming
 };
 // Parses the list into out (at most maxLights). Returns how many were stored,
-// or -1 if the JSON is malformed or has no "data" array.
+// or -1 if the JSON is malformed or has no "data" array. The strings come from
+// the network, so control characters in a name become '?' and an id keeps only
+// letters, digits and '-' (anything else becomes '?'): they are printed to the
+// terminal and the id goes into a request path.
 int hueParseLights(const char* json, HueListedLight* out, int maxLights);
+
+// The color one light is sent. This is the one place per-light behavior will
+// go (offsets, a different hue, a delay...); today every light gets the
+// measured color.
+struct HueRgb {
+  uint8_t r, g, b;
+};
+HueRgb hueCommandForLight(int lightIndex, uint8_t r, uint8_t g, uint8_t b);
+
+// True if a PUT's answer has an empty "errors" array. False for a non-empty
+// one (e.g. a bulb that is unreachable), for malformed JSON, or when there is
+// no "errors" array at all.
+bool hueResponseOk(const char* json);
 
 // Defined in hue_selftest.cpp (which needs Arduino's Serial).
 void hueRunSelfTest();

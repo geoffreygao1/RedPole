@@ -1,5 +1,7 @@
 #include "hue_bridge.h"
 
+#include "hue_logic.h"
+
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -9,8 +11,16 @@ static HueSettings g_settings;
 static WiFiClientSecure g_client;
 static HTTPClient g_http;
 
+static bool g_inBackoff = false;
+static unsigned long g_backoffStart = 0;
+static bool g_reasonShown = false;  // the "why nothing was sent" line, once per pause
+
 void hueReloadSettings() {
   hueLoadSettings(&g_settings);
+  // Settings just changed (a new address, a re-pair...): whatever failed
+  // before may work now, so don't make the user wait out the pause.
+  g_inBackoff = false;
+  g_reasonShown = false;
 }
 
 const HueSettings& hueSettings() {
@@ -60,6 +70,92 @@ int hueRequest(const char* method, const char* path, const char* body, String* r
   Serial.printf("[hue] %s %s -> %d in %lu ms\n", method, path, status, millis() - started);
   return status;
 }
+
+// ---- controlling the saved lights -------------------------------------------
+
+static bool inBackoff() {
+  if (g_inBackoff && millis() - g_backoffStart >= HUE_BACKOFF_MS) {
+    g_inBackoff = false;
+  }
+  return g_inBackoff;
+}
+
+static void startBackoff() {
+  g_inBackoff = true;
+  g_backoffStart = millis();
+  g_reasonShown = false;
+}
+
+// Why the bridge can't be used now, or NULL if it can.
+static const char* notReadyReason() {
+  if (!hueWifiUp()) return "Wi-Fi is down";
+  if (g_settings.appKey[0] == '\0') return "not paired ('hue pair')";
+  if (g_settings.lightCount == 0) return "no lights saved ('hue add')";
+  if (inBackoff()) return "pausing after a failure";
+  return nullptr;
+}
+
+bool hueBridgeReady() {
+  return notReadyReason() == nullptr;
+}
+
+// One PUT per saved light. state.color is replaced per light when withColor.
+static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, uint8_t b) {
+  hueCancelFade();
+  const char* reason = notReadyReason();
+  if (reason == nullptr) {
+    g_reasonShown = false;
+  } else {
+    if (!g_reasonShown) {
+      Serial.printf("[hue] %s skipped: %s\n", what, reason);
+      g_reasonShown = true;
+    }
+    return;
+  }
+  for (int i = 0; i < g_settings.lightCount; i++) {
+    HueState state = {};
+    state.on = withColor ? 1 : 0;
+    state.durationMs = withColor ? 0 : -1;
+    if (withColor) {
+      HueRgb rgb = hueCommandForLight(i, r, g, b);
+      state.hasColor = true;
+      hueRgbToXy(rgb.r, rgb.g, rgb.b, &state.x, &state.y);
+      state.hasBrightness = true;
+      state.brightnessPercent = HUE_BRIGHTNESS_PERCENT;
+    }
+    char body[160];
+    char path[96];
+    if (hueBuildStateBody(state, body, sizeof(body)) < 0) {
+      continue;
+    }
+    snprintf(path, sizeof(path), "/clip/v2/resource/light/%s", g_settings.lights[i].id);
+    String response;
+    int status = hueRequest("PUT", path, body, &response);
+    if (status < 200 || status >= 300) {
+      Serial.printf("[hue] %s failed on light %d (HTTP %d); pausing %d s\n", what, i + 1, status,
+                    HUE_BACKOFF_MS / 1000);
+      startBackoff();
+      return;  // the rest of the burst would only time out too
+    }
+    if (!hueResponseOk(response.c_str())) {
+      Serial.printf("[hue] %s: light %d ('%s') reported an error\n", what, i + 1, g_settings.lights[i].name);
+    }
+  }
+}
+
+void hueSetWhite() {
+  sendBurst("white", true, 255, 255, 255);
+}
+
+void hueSetColor(uint8_t r, uint8_t g, uint8_t b) {
+  sendBurst("color", true, r, g, b);
+}
+
+void hueSetOff() {
+  sendBurst("off", false, 0, 0, 0);
+}
+
+void hueCancelFade() {}  // Task 5
 
 bool hueDiscoverBridge(char* ipOut, size_t cap) {
   if (!hueWifiUp() || !MDNS.begin("redpole")) {

@@ -10,6 +10,7 @@
 #include "hue_settings.h"
 
 #define HUE_REQUEST_TIMEOUT_MS 3000
+#define HUE_BACKOFF_MS 5000  // after a network failure, Hue calls are skipped this long
 
 // Loads the effective settings (saved values plus the private defaults),
 // puts Wi-Fi in station mode with auto-reconnect, and starts joining if a
@@ -31,6 +32,26 @@ bool hueWifiUp();
 // "[hue] <METHOD> <path> -> <status> in <ms> ms". body may be NULL.
 int hueRequest(const char* method, const char* path, const char* body, String* responseOut,
                bool useKey = true);
+
+// ---- controlling the saved lights -------------------------------------------
+
+// Wi-Fi up, a key and at least one light saved, and not inside the 5 s pause
+// that follows a network failure.
+bool hueBridgeReady();
+
+// Each sends one PUT per saved light, back to back, in saved order, and
+// cancels any running fade first. White and color also set brightness to
+// HUE_BRIGHTNESS_PERCENT and switch the light on; the color for light i is
+// hueCommandForLight(i, ...). They return at once (printing one short reason
+// at most once per pause) when the bridge isn't ready. A network failure
+// (no answer, timeout, non-2xx) starts the pause and skips the rest of that
+// burst; a per-light error (HTTP 200, non-empty "errors") is only logged.
+void hueSetWhite();
+void hueSetColor(uint8_t r, uint8_t g, uint8_t b);
+void hueSetOff();
+
+// Stops a fade in progress (a pending second leg). Does nothing yet.
+void hueCancelFade();
 
 // Finds a bridge on the network by mDNS (service _hue._tcp). Copies the first
 // address found to ipOut and returns true; false if none answered.

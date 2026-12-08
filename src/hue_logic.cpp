@@ -151,6 +151,34 @@ HuePairResult hueParsePairResponse(const char* json, char* keyOut, size_t keyCap
   return first["error"]["type"].as<int>() == 101 ? HUE_PAIR_LINK_BUTTON : HUE_PAIR_ERROR;
 }
 
+HueRgb hueCommandForLight(int lightIndex, uint8_t r, uint8_t g, uint8_t b) {
+  (void)lightIndex;  // identity for now; per-light differences go here
+  HueRgb rgb = {r, g, b};
+  return rgb;
+}
+
+bool hueResponseOk(const char* json) {
+  JsonDocument filter;
+  filter["errors"] = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+    return false;
+  }
+  return doc["errors"].is<JsonArray>() && doc["errors"].as<JsonArray>().size() == 0;
+}
+
+// Copies src to dst (size cap), replacing control characters with '?'. With
+// idOnly, anything but letters, digits and '-' is replaced.
+static void copySanitized(char* dst, size_t cap, const char* src, bool idOnly) {
+  size_t i = 0;
+  for (; src[i] != '\0' && i + 1 < cap; i++) {
+    unsigned char c = (unsigned char)src[i];
+    bool ok = idOnly ? (isalnum(c) || c == '-') : (c >= 0x20 && c != 0x7f);
+    dst[i] = ok ? (char)c : '?';
+  }
+  dst[i] = '\0';
+}
+
 int hueParseLights(const char* json, HueListedLight* out, int maxLights) {
   // Keep only the fields we use; a full light object is over a kilobyte.
   JsonDocument filter;
@@ -170,8 +198,8 @@ int hueParseLights(const char* json, HueListedLight* out, int maxLights) {
       break;
     }
     HueListedLight& dst = out[count++];
-    snprintf(dst.id, sizeof(dst.id), "%s", light["id"] | "");
-    snprintf(dst.name, sizeof(dst.name), "%s", light["metadata"]["name"] | "(unnamed)");
+    copySanitized(dst.id, sizeof(dst.id), light["id"] | "", true);
+    copySanitized(dst.name, sizeof(dst.name), light["metadata"]["name"] | "(unnamed)", false);
     dst.on = light["on"]["on"] | false;
     dst.brightness = light["dimming"]["brightness"] | -1.0f;
   }
