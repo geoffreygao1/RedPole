@@ -4,6 +4,7 @@
 #include "led_handler.h"
 #include "ble_handler.h"
 #include "color_bias.h"
+#include "hue_logic.h"
 
 // The Hue bulb (BLE, no bridge) shows the measured color. Its random BLE
 // address changes after a factory reset -- 'b' scans to find the new one.
@@ -208,6 +209,8 @@ void loop() {
       runFullCaptureWithIllumination(nullptr);
     } else if (cmd == "v") {
       runViewerCaptureWithIllumination();
+    } else if (cmd == "hue selftest") {
+      hueRunSelfTest();
     } else if (cmd == "w") {
       runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "h" || cmd == "t") {
