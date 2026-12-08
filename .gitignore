@@ -8,3 +8,4 @@ tools/venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+tools/.hue_bridge.json

@@ -53,3 +53,22 @@ saves to `captures/` and opens automatically. Ctrl+C to quit.
 
     pip install pytest
     pytest tools/test_capture_photo.py -v
+
+## Hue Bridge test tool
+
+`tools/hue_bridge.py` sends color/brightness commands to a Philips Hue Bridge
+from this computer (local v2 API, standard library only), so you can try the
+bridge and the bulb before any firmware is involved. Pair once (press the
+bridge's round link button when it asks), then:
+
+    python tools/hue_bridge.py pair
+    python tools/hue_bridge.py lights
+    python tools/hue_bridge.py use 1
+    python tools/hue_bridge.py set --hex FF3124 --brightness 30
+    python tools/hue_bridge.py set --rgb 255 150 20 --transition 1000
+    python tools/hue_bridge.py off
+
+The bridge address (default 192.168.0.100), application key, chosen light and
+the bridge's certificate fingerprint are saved in `tools/.hue_bridge.json`,
+which is gitignored: the key controls your lights, so never commit it. Tests:
+`pytest tools/test_hue_bridge.py -v`.
