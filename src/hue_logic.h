@@ -52,6 +52,23 @@ bool hueParseWifiLine(const char* rest, char* ssid, size_t ssidCap, char* pass, 
 // "(not set)" for empty, "(set)" otherwise. Reveals nothing about the secret.
 void hueMaskSecret(const char* secret, char* out, size_t cap);
 
+// The bridge's answer to POST /api (the pairing request).
+enum HuePairResult { HUE_PAIR_OK, HUE_PAIR_LINK_BUTTON, HUE_PAIR_ERROR };
+// On HUE_PAIR_OK the new application key is copied to keyOut; a key that does
+// not fit keyCap (including the NUL) or malformed JSON gives HUE_PAIR_ERROR.
+HuePairResult hueParsePairResponse(const char* json, char* keyOut, size_t keyCap);
+
+// One light from GET /clip/v2/resource/light.
+struct HueListedLight {
+  char id[40];
+  char name[40];
+  bool on;
+  float brightness;  // percent; < 0 if the light has no dimming
+};
+// Parses the list into out (at most maxLights). Returns how many were stored,
+// or -1 if the JSON is malformed or has no "data" array.
+int hueParseLights(const char* json, HueListedLight* out, int maxLights);
+
 // Defined in hue_selftest.cpp (which needs Arduino's Serial).
 void hueRunSelfTest();
 

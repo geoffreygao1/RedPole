@@ -4,6 +4,7 @@
 #include "led_handler.h"
 #include "ble_handler.h"
 #include "color_bias.h"
+#include "hue_bridge.h"
 #include "hue_commands.h"
 
 // The Hue bulb (BLE, no bridge) shows the measured color. Its random BLE
@@ -11,6 +12,11 @@
 #define HUE_BULB_ADDRESS "d9:29:91:4d:12:89"
 #define HUE_FADE_DURATION_MS 300  // white -> measured color, in xy space (see ble_handler)
 #define BLE_SCAN_DURATION_SEC 10
+
+// loop() runs the Hue HTTPS calls, and a TLS handshake overflows the default
+// 8 KB loop-task stack (the board crashed in mbedtls_sha512_update during
+// 'hue pair'). 16 KB leaves room.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 #define BUTTON_PIN 3        // D2
 #define BUTTON_DEBOUNCE_MS 30
@@ -167,6 +173,7 @@ void setup() {
   triggerButton.begin();
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonReleaseISR, RISING);
   initBle();
+  initHueBridge();  // loads the Hue settings and starts joining Wi-Fi (never waits)
 
   // Bounded wait for a USB host, not unconditional -- lets a connected PC
   // catch the boot banner below, but standalone operation (no PC ever)

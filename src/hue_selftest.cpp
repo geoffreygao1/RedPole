@@ -229,6 +229,53 @@ static void testDefaults() {
         "a default that doesn't fit is ignored, not truncated (a cut password would just fail)");
 }
 
+// Parsing the bridge's JSON answers (shapes taken from the real bridge).
+static const char* LIGHTS_JSON =
+    "{\"errors\":[],\"data\":["
+    "{\"id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"type\":\"light\","
+    "\"metadata\":{\"name\":\"Hue color lamp 1\",\"archetype\":\"sultan_bulb\"},"
+    "\"on\":{\"on\":true},\"dimming\":{\"brightness\":26.0,\"min_dim_level\":0.2},"
+    "\"color\":{\"xy\":{\"x\":0.4572,\"y\":0.4099}}},"
+    "{\"id\":\"aaaaaaaa-0000-0000-0000-000000000002\",\"metadata\":{\"name\":\"Plain lamp\"},"
+    "\"on\":{\"on\":false}}]}";
+
+static void testParsers() {
+  char key[64];
+  check("pair_ok",
+        hueParsePairResponse("[{\"success\":{\"username\":\"KEY123\",\"clientkey\":\"CK456\"}}]", key,
+                             sizeof(key)) == HUE_PAIR_OK && strcmp(key, "KEY123") == 0,
+        "the username is the application key");
+  check("pair_link_button",
+        hueParsePairResponse("[{\"error\":{\"type\":101,\"address\":\"\",\"description\":\"link button not pressed\"}}]",
+                             key, sizeof(key)) == HUE_PAIR_LINK_BUTTON,
+        "error type 101 means the button has not been pressed yet");
+  check("pair_other_error",
+        hueParsePairResponse("[{\"error\":{\"type\":7,\"description\":\"invalid value\"}}]", key, sizeof(key)) ==
+            HUE_PAIR_ERROR,
+        "any other error is an error");
+  check("pair_garbage", hueParsePairResponse("not json", key, sizeof(key)) == HUE_PAIR_ERROR,
+        "non-JSON is an error");
+  char longKeyJson[160];
+  snprintf(longKeyJson, sizeof(longKeyJson), "[{\"success\":{\"username\":\"%070d\"}}]", 7);
+  check("pair_key_too_long", hueParsePairResponse(longKeyJson, key, sizeof(key)) == HUE_PAIR_ERROR,
+        "a key that does not fit the buffer is an error, not a truncation");
+
+  HueListedLight lights[4];
+  int n = hueParseLights(LIGHTS_JSON, lights, 4);
+  check("lights_two", n == 2 && strcmp(lights[0].id, "aaaaaaaa-0000-0000-0000-000000000001") == 0 &&
+                          strcmp(lights[0].name, "Hue color lamp 1") == 0 && lights[0].on &&
+                          fabsf(lights[0].brightness - 26.0f) < 0.01f && strcmp(lights[1].name, "Plain lamp") == 0 &&
+                          !lights[1].on,
+        "both lights with ids, names and on/off");
+  check("lights_no_dimming", n == 2 && lights[1].brightness < 0.0f,
+        "a light without dimming reports brightness < 0");
+  check("lights_empty", hueParseLights("{\"errors\":[],\"data\":[]}", lights, 4) == 0, "an empty list is 0 lights");
+  check("lights_invalid", hueParseLights("{\"oops\":1}", lights, 4) == -1 &&
+                              hueParseLights("{\"data\":[{\"id\":\"x\"", lights, 4) == -1,
+        "no data array, or truncated JSON, is -1");
+  check("lights_capped", hueParseLights(LIGHTS_JSON, lights, 1) == 1, "stops at the buffer size");
+}
+
 void hueRunSelfTest() {
   g_pass = 0;
   g_total = 0;
@@ -239,5 +286,6 @@ void hueRunSelfTest() {
   testMask();
   testLights();
   testDefaults();
+  testParsers();
   Serial.printf("hue selftest: %d/%d passed\n", g_pass, g_total);
 }

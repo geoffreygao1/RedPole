@@ -1,5 +1,6 @@
 #include "hue_logic.h"
 
+#include <ArduinoJson.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -130,4 +131,49 @@ void hueMaskSecret(const char* secret, char* out, size_t cap) {
   // Never echo any part of the secret, not even its length: terminal output
   // like `hue status` gets pasted into chats and screenshots.
   snprintf(out, cap, secret[0] ? "(set)" : "(not set)");
+}
+
+HuePairResult hueParsePairResponse(const char* json, char* keyOut, size_t keyCap) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) != DeserializationError::Ok || !doc.is<JsonArray>() ||
+      doc.as<JsonArray>().size() == 0) {
+    return HUE_PAIR_ERROR;
+  }
+  JsonObject first = doc[0];
+  const char* username = first["success"]["username"];
+  if (username != nullptr) {
+    if (strlen(username) >= keyCap) {
+      return HUE_PAIR_ERROR;
+    }
+    strcpy(keyOut, username);
+    return HUE_PAIR_OK;
+  }
+  return first["error"]["type"].as<int>() == 101 ? HUE_PAIR_LINK_BUTTON : HUE_PAIR_ERROR;
+}
+
+int hueParseLights(const char* json, HueListedLight* out, int maxLights) {
+  // Keep only the fields we use; a full light object is over a kilobyte.
+  JsonDocument filter;
+  filter["data"][0]["id"] = true;
+  filter["data"][0]["metadata"]["name"] = true;
+  filter["data"][0]["on"]["on"] = true;
+  filter["data"][0]["dimming"]["brightness"] = true;
+
+  JsonDocument doc;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) != DeserializationError::Ok ||
+      !doc["data"].is<JsonArray>()) {
+    return -1;
+  }
+  int count = 0;
+  for (JsonObject light : doc["data"].as<JsonArray>()) {
+    if (count >= maxLights) {
+      break;
+    }
+    HueListedLight& dst = out[count++];
+    snprintf(dst.id, sizeof(dst.id), "%s", light["id"] | "");
+    snprintf(dst.name, sizeof(dst.name), "%s", light["metadata"]["name"] | "(unnamed)");
+    dst.on = light["on"]["on"] | false;
+    dst.brightness = light["dimming"]["brightness"] | -1.0f;
+  }
+  return count;
 }

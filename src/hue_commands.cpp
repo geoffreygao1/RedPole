@@ -3,14 +3,15 @@
 #include <WiFi.h>
 #include <string.h>
 
+#include "hue_bridge.h"
 #include "hue_logic.h"
 #include "hue_settings.h"
 
 #define WIFI_JOIN_WAIT_MS 15000
 
 static const char* USAGE =
-    "Hue setup: 'wifi', 'wifi <ssid> <password>', 'wifi clear', 'hue ip <addr>', 'hue status', "
-    "'hue forget', 'hue selftest'.";
+    "Hue setup: 'wifi', 'wifi <ssid> <password>', 'wifi clear', 'hue ip <addr>', 'hue pair', "
+    "'hue lights', 'hue add <n>', 'hue remove <n>', 'hue status', 'hue forget', 'hue selftest'.";
 
 static void joinWifi(const HueSettings& s) {
   WiFi.mode(WIFI_STA);
@@ -62,8 +63,10 @@ static void cmdWifi(const String& rest) {
   if (trimmed.equalsIgnoreCase("clear")) {
     s.ssid[0] = '\0';
     s.pass[0] = '\0';
-    Serial.println(hueSaveSettings(s) ? "Forgot the saved Wi-Fi login (private defaults, if any, apply again)."
-                                      : "Could not save to flash.");
+    bool saved = hueSaveSettings(s);
+    hueReloadSettings();
+    Serial.println(saved ? "Forgot the saved Wi-Fi login (private defaults, if any, apply again)."
+                         : "Could not save to flash.");
     return;
   }
   if (!hueParseWifiLine(rest.c_str(), s.ssid, sizeof(s.ssid), s.pass, sizeof(s.pass))) {
@@ -75,6 +78,7 @@ static void cmdWifi(const String& rest) {
     Serial.println("Could not save the Wi-Fi settings to flash.");
     return;
   }
+  hueReloadSettings();
   Serial.printf("Saved Wi-Fi network '%s'. Joining (up to %d s)...\n", s.ssid, WIFI_JOIN_WAIT_MS / 1000);
   joinWifi(s);
 }
@@ -88,7 +92,9 @@ static void cmdIp(const String& arg) {
   HueSettings s;
   hueLoadSettings(&s, false);  // saved values only (see cmdWifi)
   snprintf(s.bridgeIp, sizeof(s.bridgeIp), "%s", ip.toString().c_str());
-  Serial.println(hueSaveSettings(s) ? "Saved the bridge address." : "Could not save to flash.");
+  bool saved = hueSaveSettings(s);
+  hueReloadSettings();
+  Serial.println(saved ? "Saved the bridge address." : "Could not save to flash.");
 }
 
 static void cmdStatus() {
@@ -121,8 +127,155 @@ static void cmdForget() {
   s.appKey[0] = '\0';
   s.lightCount = 0;
   memset(s.lights, 0, sizeof(s.lights));
-  Serial.println(hueSaveSettings(s) ? "Cleared the bridge key and the light list (Wi-Fi kept)."
-                                    : "Could not save to flash.");
+  bool saved = hueSaveSettings(s);
+  hueReloadSettings();
+  Serial.println(saved ? "Cleared the bridge key and the light list (Wi-Fi kept)."
+                       : "Could not save to flash.");
+}
+
+// ---- bridge commands: pair, lights, add, remove -----------------------------
+
+#define PAIR_WAIT_MS 60000
+#define PAIR_POLL_MS 2000
+#define LISTING_MAX 16
+
+static HueListedLight g_listing[LISTING_MAX];  // the last 'hue lights' answer, for 'hue add'
+static int g_listingCount = 0;
+
+static void cmdPair() {
+  if (!hueWifiUp()) {
+    Serial.println("Not on Wi-Fi yet: run 'wifi' first.");
+    return;
+  }
+  if (hueSettings().bridgeIp[0] == '\0') {
+    char ip[16];
+    Serial.println("No bridge address saved; looking for one on the network (mDNS)...");
+    if (!hueDiscoverBridge(ip, sizeof(ip))) {
+      Serial.println("No bridge answered. Run 'hue ip <address>' with its address, then 'hue pair'.");
+      return;
+    }
+    Serial.printf("Found a bridge at %s.\n", ip);
+    HueSettings s;
+    hueLoadSettings(&s, false);
+    snprintf(s.bridgeIp, sizeof(s.bridgeIp), "%s", ip);
+    hueSaveSettings(s);
+    hueReloadSettings();
+  }
+
+  Serial.printf("Press the round link button on the bridge at %s now (waiting up to %d s)...\n",
+                hueSettings().bridgeIp, PAIR_WAIT_MS / 1000);
+  unsigned long start = millis();
+  while (millis() - start < PAIR_WAIT_MS) {
+    String response;
+    int status = hueRequest("POST", "/api", "{\"devicetype\":\"redpole#esp32\",\"generateclientkey\":true}",
+                            &response, false);
+    if (status < 0) {
+      Serial.println("No answer from the bridge: check its address ('hue ip ...') and the Wi-Fi.");
+      return;
+    }
+    char key[64];
+    HuePairResult result = hueParsePairResponse(response.c_str(), key, sizeof(key));
+    if (result == HUE_PAIR_OK) {
+      HueSettings s;
+      hueLoadSettings(&s, false);
+      snprintf(s.appKey, sizeof(s.appKey), "%s", key);
+      bool saved = hueSaveSettings(s);
+      hueReloadSettings();
+      Serial.println(saved ? "Paired. The key is saved on the board. Next: 'hue lights'."
+                           : "Paired, but the key could not be saved to flash.");
+      return;
+    }
+    if (result == HUE_PAIR_ERROR) {
+      Serial.printf("The bridge refused: %s\n", response.c_str());
+      return;
+    }
+    delay(PAIR_POLL_MS);  // link button not pressed yet
+  }
+  Serial.println("Pairing timed out: the link button wasn't pressed in time. Run 'hue pair' again.");
+}
+
+// Fetches the bridge's light list into g_listing. False (after printing why) on failure.
+static bool fetchListing() {
+  if (hueSettings().appKey[0] == '\0') {
+    Serial.println("Not paired yet: run 'hue pair' first.");
+    return false;
+  }
+  String response;
+  int status = hueRequest("GET", "/clip/v2/resource/light", nullptr, &response);
+  if (status != 200) {
+    Serial.printf("Could not list lights (HTTP %d).\n", status);
+    return false;
+  }
+  int n = hueParseLights(response.c_str(), g_listing, LISTING_MAX);
+  if (n < 0) {
+    Serial.println("The bridge's answer wasn't a light list.");
+    return false;
+  }
+  g_listingCount = n;
+  return true;
+}
+
+static void cmdLights() {
+  if (!fetchListing()) {
+    return;
+  }
+  if (g_listingCount == 0) {
+    Serial.println("The bridge reports no lights. Add the bulbs in the Hue app first.");
+    return;
+  }
+  for (int i = 0; i < g_listingCount; i++) {
+    bool saved = false;
+    for (int j = 0; j < hueSettings().lightCount; j++) {
+      saved = saved || strcmp(hueSettings().lights[j].id, g_listing[i].id) == 0;
+    }
+    char brightness[12] = "n/a";
+    if (g_listing[i].brightness >= 0) {
+      snprintf(brightness, sizeof(brightness), "%.0f%%", g_listing[i].brightness);
+    }
+    Serial.printf("%c %d. %s  id=%s  on=%s  brightness=%s\n", saved ? '*' : ' ', i + 1, g_listing[i].name,
+                  g_listing[i].id, g_listing[i].on ? "yes" : "no", brightness);
+  }
+  Serial.println("(* = saved; add one with 'hue add <n>')");
+}
+
+static void cmdAdd(const String& arg) {
+  int n = arg.toInt();
+  if (g_listingCount == 0 && !fetchListing()) {
+    return;
+  }
+  if (n < 1 || n > g_listingCount) {
+    Serial.printf("Usage: hue add <n>   with n from 1 to %d (see 'hue lights')\n", g_listingCount);
+    return;
+  }
+  const HueListedLight& light = g_listing[n - 1];
+  HueSettings s;
+  hueLoadSettings(&s, false);
+  for (int i = 0; i < s.lightCount; i++) {
+    if (strcmp(s.lights[i].id, light.id) == 0) {
+      Serial.printf("'%s' is already saved.\n", light.name);
+      return;
+    }
+  }
+  if (!hueSettingsAddLight(&s, light.id, light.name)) {
+    Serial.printf("The list is full (%d lights); remove one first.\n", HUE_MAX_LIGHTS);
+    return;
+  }
+  bool saved = hueSaveSettings(s);
+  hueReloadSettings();
+  Serial.println(saved ? "Added." : "Could not save to flash.");
+}
+
+static void cmdRemove(const String& arg) {
+  int n = arg.toInt();
+  HueSettings s;
+  hueLoadSettings(&s, false);
+  if (n < 1 || !hueSettingsRemoveLight(&s, n - 1)) {
+    Serial.printf("Usage: hue remove <n>   with n from 1 to %d (see 'hue status')\n", s.lightCount);
+    return;
+  }
+  bool saved = hueSaveSettings(s);
+  hueReloadSettings();
+  Serial.println(saved ? "Removed." : "Could not save to flash.");
 }
 
 bool handleHueCommand(const String& originalLine) {
@@ -144,6 +297,18 @@ bool handleHueCommand(const String& originalLine) {
       cmdForget();
     } else if (restLower == "selftest") {
       hueRunSelfTest();
+    } else if (restLower == "pair") {
+      cmdPair();
+    } else if (restLower == "lights") {
+      cmdLights();
+    } else if (restLower == "add" || restLower.startsWith("add ")) {
+      String arg = rest.length() > 3 ? rest.substring(3) : String("");
+      arg.trim();
+      cmdAdd(arg);
+    } else if (restLower == "remove" || restLower.startsWith("remove ")) {
+      String arg = rest.length() > 6 ? rest.substring(6) : String("");
+      arg.trim();
+      cmdRemove(arg);
     } else if (restLower == "ip" || restLower.startsWith("ip ")) {
       String arg = rest.length() > 2 ? rest.substring(2) : String("");
       arg.trim();
