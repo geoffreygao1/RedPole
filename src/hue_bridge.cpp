@@ -99,46 +99,69 @@ bool hueBridgeReady() {
   return notReadyReason() == nullptr;
 }
 
-// One PUT per saved light. state.color is replaced per light when withColor.
-static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, uint8_t b) {
-  hueCancelFade();
+// True if the bridge can be used; otherwise prints why, at most once per pause.
+static bool beginBurst(const char* what) {
   const char* reason = notReadyReason();
   if (reason == nullptr) {
     g_reasonShown = false;
-  } else {
-    if (!g_reasonShown) {
-      Serial.printf("[hue] %s skipped: %s\n", what, reason);
-      g_reasonShown = true;
-    }
+    return true;
+  }
+  if (!g_reasonShown) {
+    Serial.printf("[hue] %s skipped: %s\n", what, reason);
+    g_reasonShown = true;
+  }
+  return false;
+}
+
+static HueState colorState(HueRgb rgb, int32_t durationMs) {
+  HueState state = {};
+  state.hasColor = true;
+  hueRgbToXy(rgb.r, rgb.g, rgb.b, &state.x, &state.y);
+  state.hasBrightness = true;
+  state.brightnessPercent = HUE_BRIGHTNESS_PERCENT;
+  state.on = 1;
+  state.durationMs = durationMs;
+  return state;
+}
+
+// One PUT to saved light i. False on a network failure (the pause is started
+// and the caller must drop the rest of its burst); a per-light error is only logged.
+static bool putLight(int i, const char* what, const HueState& state) {
+  char body[160];
+  char path[96];
+  if (hueBuildStateBody(state, body, sizeof(body)) < 0) {
+    return true;
+  }
+  snprintf(path, sizeof(path), "/clip/v2/resource/light/%s", g_settings.lights[i].id);
+  String response;
+  int status = hueRequest("PUT", path, body, &response);
+  if (status < 200 || status >= 300) {
+    Serial.printf("[hue] %s failed on light %d (HTTP %d); pausing %d s\n", what, i + 1, status,
+                  HUE_BACKOFF_MS / 1000);
+    startBackoff();
+    return false;
+  }
+  if (!hueResponseOk(response.c_str())) {
+    Serial.printf("[hue] %s: light %d ('%s') reported an error\n", what, i + 1, g_settings.lights[i].name);
+  }
+  return true;
+}
+
+// One instant PUT per saved light: a color (withColor) or off.
+static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, uint8_t b) {
+  hueCancelFade();
+  if (!beginBurst(what)) {
     return;
   }
   for (int i = 0; i < g_settings.lightCount; i++) {
     HueState state = {};
-    state.on = withColor ? 1 : 0;
-    state.durationMs = withColor ? 0 : -1;
     if (withColor) {
-      HueRgb rgb = hueCommandForLight(i, r, g, b);
-      state.hasColor = true;
-      hueRgbToXy(rgb.r, rgb.g, rgb.b, &state.x, &state.y);
-      state.hasBrightness = true;
-      state.brightnessPercent = HUE_BRIGHTNESS_PERCENT;
+      state = colorState(hueCommandForLight(i, r, g, b), 0);
+    } else {
+      state.on = 0;
     }
-    char body[160];
-    char path[96];
-    if (hueBuildStateBody(state, body, sizeof(body)) < 0) {
-      continue;
-    }
-    snprintf(path, sizeof(path), "/clip/v2/resource/light/%s", g_settings.lights[i].id);
-    String response;
-    int status = hueRequest("PUT", path, body, &response);
-    if (status < 200 || status >= 300) {
-      Serial.printf("[hue] %s failed on light %d (HTTP %d); pausing %d s\n", what, i + 1, status,
-                    HUE_BACKOFF_MS / 1000);
-      startBackoff();
+    if (!putLight(i, what, state)) {
       return;  // the rest of the burst would only time out too
-    }
-    if (!hueResponseOk(response.c_str())) {
-      Serial.printf("[hue] %s: light %d ('%s') reported an error\n", what, i + 1, g_settings.lights[i].name);
     }
   }
 }
@@ -155,7 +178,65 @@ void hueSetOff() {
   sendBurst("off", false, 0, 0, 0);
 }
 
-void hueCancelFade() {}  // Task 5
+// ---- fading ------------------------------------------------------------------
+
+// What a light still needs after leg 1 of a two-leg fade.
+struct PendingLeg2 {
+  bool needed;
+  HueRgb target;
+  uint32_t durationMs;
+};
+static bool g_fadePending = false;
+static unsigned long g_leg2At = 0;  // millis() when leg 2 is due
+static PendingLeg2 g_leg2[HUE_MAX_LIGHTS];
+
+void hueCancelFade() {
+  g_fadePending = false;
+}
+
+void hueFadeTo(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs) {
+  hueCancelFade();
+  if (!beginBurst("fade")) {
+    return;
+  }
+  unsigned long burstStart = millis();
+  uint32_t leg1Ms = 0;
+  bool anyLeg2 = false;
+  for (int i = 0; i < g_settings.lightCount; i++) {
+    HueRgb target = hueCommandForLight(i, r, g, b);
+    HueFadePlan plan = huePlanFade(target.r, target.g, target.b, totalMs);
+    HueRgb first = plan.twoLegs ? HueRgb{HUE_WAYPOINT_R, HUE_WAYPOINT_G, HUE_WAYPOINT_B} : target;
+    g_leg2[i] = {plan.twoLegs, target, plan.leg2Ms};
+    if (plan.twoLegs) {
+      leg1Ms = plan.leg1Ms;
+      anyLeg2 = true;
+    }
+    if (!putLight(i, "fade", colorState(first, (int32_t)plan.leg1Ms))) {
+      return;  // pause started; no second leg
+    }
+  }
+  if (anyLeg2) {
+    // Counted from the start of the burst, so each light's second leg lands
+    // about when its first one ends.
+    g_leg2At = burstStart + leg1Ms;
+    g_fadePending = true;
+  }
+}
+
+void hueBridgeTick() {
+  if (!g_fadePending || (long)(millis() - g_leg2At) < 0) {
+    return;
+  }
+  g_fadePending = false;
+  if (!beginBurst("fade leg 2")) {
+    return;
+  }
+  for (int i = 0; i < g_settings.lightCount; i++) {
+    if (g_leg2[i].needed && !putLight(i, "fade leg 2", colorState(g_leg2[i].target, (int32_t)g_leg2[i].durationMs))) {
+      return;
+    }
+  }
+}
 
 bool hueDiscoverBridge(char* ipOut, size_t cap) {
   if (!hueWifiUp() || !MDNS.begin("redpole")) {

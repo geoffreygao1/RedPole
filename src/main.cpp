@@ -225,6 +225,8 @@ void loop() {
       runAnalysisFrameCaptureWithIllumination();
     } else if (cmd == "h" || cmd == "t") {
       hueSetColor(255, 0, 0);  // pure red on every saved light (temporary until Task 6)
+    } else if (cmd == "fade") {
+      hueFadeTo(255, 49, 36, HUE_FADE_TOTAL_MS);  // temporary until Task 6
     } else if (cmd == "o") {
       hueSetOff();             // every saved light off (temporary until Task 6)
     } else if (cmd == "b") {
@@ -236,6 +238,7 @@ void loop() {
     }
   }
 
+  hueBridgeTick();  // sends the second leg of a fade when it is due
   triggerButton.update();
   bool inCooldown = millis() < cooldownUntil;
   bool pressed = triggerButton.wasPressed();

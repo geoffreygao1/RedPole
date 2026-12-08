@@ -50,7 +50,22 @@ void hueSetWhite();
 void hueSetColor(uint8_t r, uint8_t g, uint8_t b);
 void hueSetOff();
 
-// Stops a fade in progress (a pending second leg). Does nothing yet.
+// Total length of the fade after a capture (white -> orange -> measured color).
+#define HUE_FADE_TOTAL_MS 3000
+
+// Fades every saved light from where it is to the color (via hueCommandForLight)
+// over totalMs. Leg 1 goes to every light now, back to back: to the warm orange
+// waypoint if that light's plan has two legs, else straight to its target, with
+// dynamics.duration = leg1Ms (the bridge does the fading). A second leg, to the
+// target, is sent by hueBridgeTick() once leg 1 is done. Cancels any fade first.
+void hueFadeTo(uint8_t r, uint8_t g, uint8_t b, uint32_t totalMs);
+
+// Call once per loop(): sends the pending second leg (one burst to every light)
+// when it is due. Never waits.
+void hueBridgeTick();
+
+// Stops a fade in progress: a pending second leg is dropped. (A leg already
+// sent is not undone; the next hueSet* overrides it.)
 void hueCancelFade();
 
 // Finds a bridge on the network by mDNS (service _hue._tcp). Copies the first
