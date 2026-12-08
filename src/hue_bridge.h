@@ -50,6 +50,10 @@ void hueSetWhite();
 void hueSetColor(uint8_t r, uint8_t g, uint8_t b);
 void hueSetOff();
 
+// How long the lights take to blend to white when a capture starts (hueSetWhite).
+// hueSetColor and hueSetOff stay instant. The bridge does the blending.
+#define HUE_WHITE_FADE_MS 600
+
 // Total length of the fade after a capture (white -> orange -> measured color).
 #define HUE_FADE_TOTAL_MS 3000
 

@@ -5,6 +5,7 @@
 .vscode/ipch
 captures/
 tools/venv/
+tools/venv_gui/
 __pycache__/
 *.pyc
 .pytest_cache/

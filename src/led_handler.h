@@ -9,6 +9,11 @@
 
 #define LED_GATE_PIN 1  // D0
 
+// Hard limit on one continuous "on", so a held button (or a stuck call) can't
+// overheat the part. ledOn() starts a timer that turns the LED off this long
+// after it was last switched on, whatever the rest of the firmware is doing.
+#define LED_MAX_ON_MS 5000
+
 void initLed();
 void ledOn();
 // IRAM_ATTR: called from the button-release interrupt (see main.cpp), which

@@ -76,11 +76,15 @@ which is gitignored: the key controls your lights, so never commit it. Tests:
 ## Hue Bridge from the board
 
 The board talks to the Hue Bridge itself over Wi-Fi (HTTPS, Hue v2 local API);
-no PC or Raspberry Pi is needed while it runs. On a capture it turns every
-saved light white, measures, then fades them white -> orange -> the measured
-color (`HUE_FADE_TOTAL_MS` in `src/hue_bridge.h`, 3 s). A release before the
-measurement turns the lights off. If the bridge can't be reached the capture
-still works; Hue calls just pause for 5 s after a failure.
+no PC or Raspberry Pi is needed while it runs. On a capture it turns the
+illumination LED on, then blends every saved light to white
+(`HUE_WHITE_FADE_MS`), measures, then fades them white -> orange -> the
+measured color (`HUE_FADE_TOTAL_MS`, 3 s; both in `src/hue_bridge.h`). The LED
+stays on while the button is held, up to a hard 5 s limit (`LED_MAX_ON_MS`). A
+release before the measurement turns the lights off. If the bridge can't be
+reached, Hue calls pause for 5 s after a failure; the first press after the
+bridge goes down can use up the LED's 5 s before the frame is taken, in which
+case that capture is cancelled.
 
 One-time setup over serial (115200 baud, e.g. the PlatformIO monitor):
 

@@ -93,17 +93,18 @@ void runAnalysisFrameCaptureWithIllumination() {
 }
 
 CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
-  // The lights go white *before* the illumination LED comes on: these are
-  // network requests, and a dead bridge can cost a timeout (bounded by
-  // HUE_REQUEST_TIMEOUT_MS) -- that wait must never happen with the
-  // illumination LED on.
-  hueSetWhite();
+  // The illumination LED comes on first, then the Hue lights go white: the
+  // finger-light is the first thing the user sees. The lights are network
+  // requests that can cost up to a timeout on a dead bridge, so the LED's hard
+  // limit (LED_MAX_ON_MS, enforced by a timer in led_handler -- it fires even
+  // while we are blocked in a request) is what keeps it from staying on.
   ledOn();
+  unsigned long ledOnAt = millis();
+  hueSetWhite();
   if (checkStillActive && !checkStillActive()) {
     ledOff();
     // A cancelled capture measured nothing -- leaving the lights white would
-    // be misleading, so turn them off. (The illumination LED above is the
-    // safety-critical one and the ISR already cut it on release.)
+    // be misleading, so turn them off. (The ISR already cut the LED on release.)
     hueSetOff();
     Serial.println("Cancelled (released before capture)");
     return CAPTURE_CANCELLED;
@@ -111,36 +112,29 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
 
   // One frame does both jobs: it's averaged for the color and sent back as
   // the picture, so the picture always shows exactly what was measured.
-  // (This used to be a separate JPEG capture first, then a second frame for
-  // the color -- ~1.3 s longer to hold, and the two frames didn't match.)
   initCameraAnalysis();
   camera_fb_t* fb = grabAnalysisFrame();
 
-  // A release while the frame was being grabbed cut the LED (ISR), so the
-  // frame may be unlit -- only use it if the button was held throughout.
-  // Checked once the frame is in memory, before anything is reported.
+  // The frame is only good if the LED was lit for all of it: a release cut it
+  // (ISR), and so does the time limit if the lights' requests ate the budget.
   bool heldThroughout = !checkStillActive || checkStillActive();
+  bool stillLit = millis() - ledOnAt < LED_MAX_ON_MS;
 
-  // Illumination off as soon as the frame is in memory -- nothing after
-  // this needs light (and the ISR already cut it on any release).
-  ledOff();
-
-  if (!fb || !heldThroughout) {
+  if (!fb || !heldThroughout || !stillLit) {
+    ledOff();
     if (fb) {
       esp_camera_fb_return(fb);
     }
     deinitCamera();
     hueSetOff();  // see the comment on the identical call above
-    Serial.println(fb ? "Cancelled (released before the color was measured)"
-                      : "Cancelled (camera returned no frame)");
+    Serial.println(!fb ? "Cancelled (camera returned no frame)"
+                       : !heldThroughout ? "Cancelled (released before the color was measured)"
+                                         : "Cancelled (LED time limit reached before the frame; is the bridge slow?)");
     return CAPTURE_CANCELLED;
   }
+  Serial.printf("Frame taken %lu ms after the LED came on.\n", millis() - ledOnAt);
 
   RgbAverage avg = analyzeFrame(fb);
-  sendFrameAsJpeg(fb);
-  esp_camera_fb_return(fb);
-  deinitCamera();
-  printAnalysis(avg);
 
   // Same hue-shift-toward-red transform the NeoPixel version used (tuned
   // by eye on the strip; may need retuning for the bulb's narrower gamut).
@@ -150,8 +144,27 @@ CaptureOutcome runFullCaptureWithIllumination(bool (*checkStillActive)()) {
   uint8_t bulbR, bulbG, bulbB;
   applyColorBiasAndNormalize(avg.r, avg.g, avg.b, &bulbR, &bulbG, &bulbB);
   // Gradual, not instant -- the lights are white from hueSetWhite() above.
-  // The second leg of the fade is sent from hueBridgeTick() in loop().
+  // The second leg of the fade is sent from hueBridgeTick().
   hueFadeTo(bulbR, bulbG, bulbB, HUE_FADE_TOTAL_MS);
+
+  // The LED stays on while the button is held, so the user can look at their
+  // finger for as long as they like, up to the hard limit. (A serial-triggered
+  // capture has no button: it ends here.)
+  if (checkStillActive) {
+    while (checkStillActive() && millis() - ledOnAt < LED_MAX_ON_MS) {
+      hueBridgeTick();  // keep the fade's second leg on time while we wait
+      delay(5);
+    }
+  }
+  ledOff();
+
+  // Only now, with the LED off, send the picture: a slow USB host can't hold the LED on.
+  // The picture comes first and the color line after it: tools/capture_photo.py
+  // pairs the two in that order.
+  sendFrameAsJpeg(fb);
+  esp_camera_fb_return(fb);
+  deinitCamera();
+  printAnalysis(avg);
 
   return CAPTURE_DONE;
 }

@@ -23,10 +23,13 @@ behavior comes later, so the design leaves a seam for it.
 
 ## Goals
 
-- Button capture behaves exactly as on `hue-ble`: the bulb goes white, the
-  illumination LED comes on, one frame is measured, the LED goes off, then the
-  bulb fades to the hue-shifted measured color. A cancelled capture turns the
-  bulb off.
+- Button capture (changed by the user on 2026-12-08, after the first hardware
+  run): the illumination LED comes on first, then the lights go white, one
+  frame is measured, and the lights fade to the hue-shifted measured color.
+  The LED stays on as long as the button is held, up to a hard limit of 5 s
+  (`LED_MAX_ON_MS`, enforced by a timer that fires even while the firmware is
+  blocked), so the user can look at their finger's color as long as they like
+  without overheating the part. A cancelled capture turns the lights off.
 - Up to `HUE_MAX_LIGHTS` (8) lights, each addressed by its v2 light id. One
   capture drives all selected lights together: every request for an event is
   sent back-to-back and each light fades on the bridge in parallel, so the
@@ -51,10 +54,10 @@ behavior comes later, so the design leaves a seam for it.
 
 ## Anti-goals (a failure even if it technically works)
 
-- A Wi-Fi or bridge problem that leaves the illumination LED on, or hangs the
-  button/capture for more than a few seconds. The LED-off guarantee (release
-  ISR cuts it) is the project's top priority and must not depend on the
-  network.
+- A Wi-Fi or bridge problem that leaves the illumination LED on past its
+  limit, or hangs the button/capture for more than a few seconds. The LED-off
+  guarantee (release ISR cuts it; a timer cuts it at `LED_MAX_ON_MS`) is the
+  project's top priority and must not depend on the network.
 - Needing a PC attached for normal operation.
 
 ## Constraints and facts
@@ -237,9 +240,13 @@ supported in v1). Settled by me, not the user.
   after a failure the Hue calls are skipped immediately for a short backoff
   (about 5 s), mirroring the BLE module's 3 s / 5 s. A skipped or failed call
   is logged and the capture carries on.
-- Order in a button capture stays: bulb white first, then the illumination LED
-  on, so a slow call can never hold the LED on. The post-capture fade happens
-  after the LED is off.
+- Order in a button capture (user decision, 2026-12-08): illumination LED on
+  first, then the lights go white. A slow or dead bridge can therefore spend
+  the LED's 5 s budget before the frame is taken; then the capture is
+  cancelled (lights off, message printed) rather than measuring an unlit
+  finger, and the failure pause makes the next press fast. The fade starts
+  while the LED is still on (the button held), and the board waits for the
+  release or the limit before turning the LED off.
 - Wi-Fi: turn on auto-reconnect; while Wi-Fi is down, Hue calls are skipped
   immediately (no waiting for a timeout). The board never needs a PC to
   reconnect.

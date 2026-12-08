@@ -148,7 +148,8 @@ static bool putLight(int i, const char* what, const HueState& state) {
 }
 
 // One instant PUT per saved light: a color (withColor) or off.
-static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, uint8_t b) {
+static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, uint8_t b,
+                      int32_t durationMs = 0) {
   hueCancelFade();
   if (!beginBurst(what)) {
     return;
@@ -156,7 +157,7 @@ static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, ui
   for (int i = 0; i < g_settings.lightCount; i++) {
     HueState state = {};
     if (withColor) {
-      state = colorState(hueCommandForLight(i, r, g, b), 0);
+      state = colorState(hueCommandForLight(i, r, g, b), durationMs);
     } else {
       state.on = 0;
     }
@@ -167,7 +168,7 @@ static void sendBurst(const char* what, bool withColor, uint8_t r, uint8_t g, ui
 }
 
 void hueSetWhite() {
-  sendBurst("white", true, 255, 255, 255);
+  sendBurst("white", true, 255, 255, 255, HUE_WHITE_FADE_MS);  // blends in, doesn't jump
 }
 
 void hueSetColor(uint8_t r, uint8_t g, uint8_t b) {
